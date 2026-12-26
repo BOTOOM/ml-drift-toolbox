@@ -46,12 +46,14 @@ export function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
-/** Returns +1 or -1 (crossing direction) when segment p→q crosses segment a–b, otherwise 0. */
+export const lineSide = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+
+/** Returns the destination side when p→q crosses the counting segment a–b. */
 export function crossing(p: Point, q: Point, a: Point, b: Point): number {
-  const side = (o: Point, u: Point, v: Point) => (u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x)
-  const before = side(a, b, p)
-  const after = side(a, b, q)
-  if ((before < 0) === (after < 0)) return 0
-  if ((side(p, q, a) < 0) === (side(p, q, b) < 0)) return 0
-  return after < 0 ? -1 : 1
+  const before = Math.sign(lineSide(a, b, p))
+  const after = Math.sign(lineSide(a, b, q))
+  if (!before || !after || before === after) return 0
+  const start = Math.sign(lineSide(p, q, a))
+  const end = Math.sign(lineSide(p, q, b))
+  return start && start === end ? 0 : after
 }

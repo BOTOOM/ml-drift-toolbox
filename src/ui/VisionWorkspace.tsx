@@ -6,11 +6,18 @@ import { distance, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
 import { COCO } from '../lib/labels'
 import type { Sample, VisionTask } from '../tools/catalog'
-import { createSession, depthAt, type Marks, type Result, type Session, type Settings } from './analyzers'
+import { createSession, depthAt, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
 import { Button, Card, download, errorText, Field, inputClass, Stat } from './common'
 import { sampleUrl } from './samples'
 
 type Source = { kind: 'image' | 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
+type RunProgress = {
+  state: 'running' | 'complete' | 'stopped'
+  time: number
+  duration: number | null
+  pixelsPerMeter: number
+  userScale: boolean
+}
 
 const DEFAULT_THRESHOLD: Partial<Record<VisionTask['type'], number>> = { detect: 0.35, pose: 0.4, face: 0.6, exemplar: 0.6, prompt: 0.4 }
 
@@ -33,15 +40,23 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
   const [ready, setReady] = useState(false)
+  const [progress, setProgress] = useState<RunProgress | null>(null)
+  const [videoDuration, setVideoDuration] = useState<number | null>(null)
+  const [videoTime, setVideoTime] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [userScale, setUserScale] = useState(false)
   const [fps, setFps] = useState(8)
   const [size, setSize] = useState({ width: 16, height: 9 })
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const frameRef = useRef(makeCanvas(16, 9))
+  const frameRef = useRef<HTMLCanvasElement>(null!)
+  if (!frameRef.current) frameRef.current = makeCanvas(16, 9)
   const sessionRef = useRef<Session | null>(null)
+  const reportedEventsRef = useRef(0)
   const marksRef = useRef<Marks>({ line: [{ x: 0, y: 0 }, { x: 0, y: 0 }], zone: [{ x: 0, y: 0 }, { x: 0, y: 0 }], exemplar: null })
   const settingsRef = useRef(settings)
-  const runRef = useRef(0)
+  const runRef = useRef<AbortController | null>(null)
+  const previewRef = useRef(true)
   const dragRef = useRef<Point | null>(null)
   const [points, setPoints] = useState<Point[]>([])
   const [reference, setReference] = useState<Point[]>([])
@@ -49,13 +64,16 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const [mode, setMode] = useState<'reference' | 'distance' | 'area'>('reference')
   const [unitPrice, setUnitPrice] = useState(1200)
   const [perSquareMeter, setPerSquareMeter] = useState(55)
+  const countLine = task.type === 'detect' && !!task.line
   settingsRef.current = settings
 
   const stop = useCallback(() => {
-    runRef.current++
+    runRef.current?.abort()
+    runRef.current = null
     videoRef.current?.pause()
     setRunning(false)
     setStatus('')
+    setProgress((p) => p?.state === 'running' ? { ...p, state: 'stopped' } : p)
   }, [])
 
   const show = useCallback(() => {
@@ -63,12 +81,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     if (!canvas) return
     canvas.width = frameRef.current.width
     canvas.height = frameRef.current.height
-    context(canvas).drawImage(frameRef.current, 0, 0)
-  }, [])
+    const ctx = context(canvas)
+    ctx.drawImage(frameRef.current, 0, 0)
+    if (countLine) drawCountingLine(ctx, marksRef.current.line)
+  }, [countLine])
 
   const grab = useCallback((media: HTMLImageElement | HTMLVideoElement) => {
     const width = 'videoWidth' in media ? media.videoWidth : media.naturalWidth
     const height = 'videoHeight' in media ? media.videoHeight : media.naturalHeight
+    if (!width || !height) return
     const scale = Math.min(1, 1280 / Math.max(width, height))
     const frame = frameRef.current
     if (frame.width !== Math.round(width * scale) || frame.height !== Math.round(height * scale)) {
@@ -88,10 +109,19 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const open = useCallback((next: Source) => {
     stop()
     setReady(false)
+    previewRef.current = true
     sessionRef.current = null
+    reportedEventsRef.current = 0
     frameRef.current.width = 1
+    dragRef.current = null
+    const canvas = canvasRef.current
+    if (canvas) context(canvas).clearRect(0, 0, canvas.width, canvas.height)
     setResult(null)
     setError('')
+    setProgress(null)
+    setVideoDuration(null)
+    setVideoTime(0)
+    setPlaying(false)
     setPoints([])
     setReference([])
     setMode('reference')
@@ -100,13 +130,13 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
 
   useEffect(() => {
     let alive = true
-    sampleSource(sample).then((s) => alive && open(s), (e) => setError(errorText(e)))
+    sampleSource(sample).then((s) => alive && open(s), (e) => alive && setError(errorText(e)))
     return () => {
       alive = false
     }
   }, [sample, open])
 
-  useEffect(() => () => void runRef.current++, [])
+  useEffect(() => () => runRef.current?.abort(), [])
 
   useEffect(() => {
     if (!source) return
@@ -120,123 +150,180 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       image.onerror = () => setError('No se pudo abrir la imagen.')
       image.src = source.url
       return () => {
-        image.onload = null
-        image.onerror = null
+        image.onload = image.onerror = null
+        if (source.url.startsWith('blob:')) URL.revokeObjectURL(source.url)
       }
     }
     const video = videoRef.current!
-    let preview = 0
-    let firstFrame: number | undefined
-    let active = true
-    video.onerror = () => setError('No se pudo abrir el video.')
-    video.onloadeddata = () => {
-      firstFrame = video.requestVideoFrameCallback(() => {
-        if (source.kind === 'video') video.pause()
-        grab(video)
-        show()
-        setReady(true)
-      })
-      void video.play().catch(() => {
-        if (active) setError('No se pudo mostrar el video.')
-      })
+    const listeners = new AbortController()
+    const { signal } = listeners
+    const renderPreview = () => {
+      if (!previewRef.current || runRef.current || video.readyState < 2) return
+      grab(video)
+      show()
+      if (source.kind === 'video') setVideoTime(video.currentTime)
+      else setReady(true)
+    }
+    const updateDuration = () => {
+      setVideoDuration(source.kind === 'video' && video.readyState >= 1 && validDuration(video.duration) ? video.duration : null)
+    }
+    const mediaError = () => {
+      stop()
+      setReady(false)
+      setVideoDuration(null)
+      setPlaying(false)
+      setError(videoError(video).message)
+    }
+    video.addEventListener('loadedmetadata', updateDuration, { signal })
+    video.addEventListener('durationchange', updateDuration, { signal })
+    video.addEventListener('loadeddata', renderPreview, { signal })
+    video.addEventListener('seeked', renderPreview, { signal })
+    video.addEventListener('timeupdate', renderPreview, { signal })
+    video.addEventListener('play', () => setPlaying(true), { signal })
+    video.addEventListener('pause', () => setPlaying(false), { signal })
+    video.addEventListener('ended', () => setPlaying(false), { signal })
+    video.addEventListener('error', mediaError, { signal })
+    let preview: number | undefined
+    if ('requestVideoFrameCallback' in video) {
+      const paintFrame = () => {
+        renderPreview()
+        preview = video.requestVideoFrameCallback(paintFrame)
+      }
+      preview = video.requestVideoFrameCallback(paintFrame)
     }
     if (source.kind === 'camera') {
       video.srcObject = source.stream
+      void video.play().catch((e) => {
+        if (!signal.aborted) setError(`No se pudo reproducir la cámara: ${errorText(e)}`)
+      })
     } else {
-      video.srcObject = null
       video.src = source.url
-      video.load()
-    }
-    if (source.kind === 'camera') {
-      const id = runRef.current
-      const tick = () => {
-        if (runRef.current === id && video.videoWidth) {
-          grab(video)
-          show()
-        }
-        preview = requestAnimationFrame(tick)
-      }
-      preview = requestAnimationFrame(tick)
     }
     return () => {
-      active = false
-      video.onloadeddata = null
-      video.onerror = null
-      if (firstFrame !== undefined) video.cancelVideoFrameCallback(firstFrame)
+      listeners.abort()
+      if (preview !== undefined) video.cancelVideoFrameCallback(preview)
       video.pause()
-      cancelAnimationFrame(preview)
-      if (source.kind === 'camera') source.stream.getTracks().forEach((t) => t.stop())
+      if (source.kind === 'camera') {
+        video.srcObject = null
+        source.stream.getTracks().forEach((t) => t.stop())
+      } else {
+        video.removeAttribute('src')
+        video.load()
+        if (source.url.startsWith('blob:')) URL.revokeObjectURL(source.url)
+      }
     }
-  }, [source, grab, show])
+  }, [source, grab, show, stop])
 
-  async function analyzeFrame(session: Session, id: number, time: number) {
+  async function analyzeFrame(session: Session, signal: AbortSignal, time: number, runSettings: Settings) {
     const frame = makeCanvas(frameRef.current.width, frameRef.current.height)
     context(frame).drawImage(frameRef.current, 0, 0)
     const out = makeCanvas(frame.width, frame.height)
     context(out).drawImage(frame, 0, 0)
     const next = await session.analyze(frame, context(out), {
       time,
-      settings: settingsRef.current,
+      settings: countLine ? runSettings : settingsRef.current,
       marks: marksRef.current,
-      onStatus: setStatus,
+      onStatus: (text) => { if (!signal.aborted) setStatus(text) },
     })
-    // The run was stopped or the source changed while the model was busy.
-    if (runRef.current !== id) return
+    if (signal.aborted) return
     const canvas = canvasRef.current!
     canvas.width = out.width
     canvas.height = out.height
     context(canvas).drawImage(out, 0, 0)
+    reportedEventsRef.current = session.events.length
     setResult(next)
   }
 
   async function run() {
-    if (!source || !ready) return
-    stop()
-    const id = ++runRef.current
+    if (!source || runRef.current) return
+    const video = videoRef.current!
+    const duration = source.kind === 'video' ? videoDuration : null
+    if (source.kind === 'video' ? duration === null || video.readyState < 1 || video.error : !ready) return
+    const controller = new AbortController()
+    const { signal } = controller
+    runRef.current = controller
+    previewRef.current = false
+    video.pause()
+    setPlaying(false)
     setError('')
     setRunning(true)
+    const runSettings = settingsRef.current
+    if (source.kind === 'video' || countLine) {
+      setProgress({ state: 'running', time: 0, duration, pixelsPerMeter: runSettings.pixelsPerMeter, userScale })
+      sessionRef.current = null
+      reportedEventsRef.current = 0
+      setResult(null)
+    }
+    let complete = false
     try {
+      if (source.kind === 'camera') await video.play()
+      if (signal.aborted) return
       let session = sessionRef.current
       if (!session || source.kind === 'image') {
         setStatus('Cargando modelo (la primera vez se descarga)…')
         session = await createSession(task, source.kind !== 'image')
       }
-      if (runRef.current !== id) return
+      if (signal.aborted) return
       sessionRef.current = session
       setStatus('Analizando…')
       await nextFrame()
-      if (source.kind === 'image') await analyzeFrame(session, id, 0)
+      if (signal.aborted) return
+      if (source.kind === 'image') await analyzeFrame(session, signal, 0, runSettings)
       else if (source.kind === 'camera') {
-        while (runRef.current === id) {
-          grab(videoRef.current!)
-          await analyzeFrame(session, id, performance.now() / 1000)
+        while (!signal.aborted) {
+          grab(video)
+          await analyzeFrame(session, signal, performance.now() / 1000, runSettings)
           await new Promise(requestAnimationFrame)
         }
-      } else {
-        const video = videoRef.current!
-        video.pause()
-        const step = 1 / fps
-        let time = video.currentTime >= video.duration - step ? 0 : video.currentTime
-        if (time === 0) sessionRef.current = session = await createSession(task, true)
-        while (runRef.current === id && time < video.duration) {
-          await seek(video, time)
-          if (runRef.current !== id) break
+      } else if (duration !== null) {
+        for (let frame = 0; frame / fps < duration && !signal.aborted; frame++) {
+          const time = frame / fps
+          await seek(video, time, signal)
+          if (signal.aborted) return
           grab(video)
-          await analyzeFrame(session, id, time)
-          setStatus(`Analizando video: ${time.toFixed(1)} s de ${video.duration.toFixed(1)} s`)
+          await analyzeFrame(session, signal, time, runSettings)
+          if (signal.aborted) return
+          setVideoTime(time)
+          setProgress((p) => p && { ...p, time })
+          setStatus('')
           await nextFrame()
-          time += step
         }
       }
+      complete = !signal.aborted
     } catch (e) {
-      console.error(e)
-      if (runRef.current === id) setError(errorText(e))
+      if (!signal.aborted) setError(errorText(e))
     } finally {
-      if (runRef.current === id) {
+      if (runRef.current === controller && !signal.aborted) {
+        runRef.current = null
         setRunning(false)
         setStatus('')
+        setProgress((p) => p && { ...p, state: complete ? 'complete' : 'stopped', time: complete ? p.duration ?? p.time : p.time })
       }
     }
+  }
+
+  async function togglePlayback() {
+    const video = videoRef.current
+    if (!video || videoDuration === null || runRef.current) return
+    previewRef.current = true
+    if (!video.paused) video.pause()
+    else {
+      try {
+        await video.play()
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return
+        if (video.error) setError(videoError(video).message)
+        else setError(`No se pudo reproducir el video: ${errorText(e)}`)
+      }
+    }
+  }
+
+  function scrub(time: number) {
+    const video = videoRef.current
+    if (!video || videoDuration === null || runRef.current) return
+    previewRef.current = true
+    setVideoTime(time)
+    video.currentTime = time
   }
 
   async function startCamera() {
@@ -261,6 +348,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const needsDrag = task.type === 'exemplar' || (task.type === 'detect' && (task.line || task.zone === 'inside'))
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
+    if (countLine && (runRef.current || frameRef.current.width <= 1)) return
     const p = toImage(e)
     if (needsDrag) {
       dragRef.current = p
@@ -281,25 +369,30 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   function onPointerUp(e: PointerEvent<HTMLCanvasElement>) {
     const start = dragRef.current
     dragRef.current = null
-    if (!start) return
-    const end = toImage(e)
+    if (!start || (countLine && runRef.current)) return
+    const p = toImage(e)
+    const end = {
+      x: Math.max(0, Math.min(p.x, e.currentTarget.width)),
+      y: Math.max(0, Math.min(p.y, e.currentTarget.height)),
+    }
     if (distance(start, end) < 8) return
+    if (countLine) {
+      marksRef.current.line = [start, end]
+      show()
+      return
+    }
     const box: [Point, Point] = [
       { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) },
       { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) },
     ]
     if (task.type === 'exemplar') marksRef.current.exemplar = box
-    else if (task.type === 'detect' && task.line) marksRef.current.line = [start, end]
     else marksRef.current.zone = box
     show()
     const ctx = context(canvasRef.current!)
     ctx.strokeStyle = '#fbbf24'
     ctx.lineWidth = Math.max(2, ctx.canvas.width / 320)
     ctx.beginPath()
-    if (task.type === 'detect' && task.line) {
-      ctx.moveTo(start.x, start.y)
-      ctx.lineTo(end.x, end.y)
-    } else ctx.rect(box[0].x, box[0].y, box[1].x - box[0].x, box[1].y - box[0].y)
+    ctx.rect(box[0].x, box[0].y, box[1].x - box[0].x, box[1].y - box[0].y)
     ctx.stroke()
     if (!running) void run()
   }
@@ -325,13 +418,30 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   }, [reference, points, mode, task.type, show])
 
   const count = result?.stats[0]?.value
+  const canAnalyze = source?.kind === 'video' ? videoDuration !== null : ready
+  const canPlay = videoDuration !== null && !running
+  const videoProgress = progress && progress.duration !== null ? { ...progress, duration: progress.duration } : null
+  const percent = videoProgress ? Math.floor(videoProgress.time / videoProgress.duration * 100) : 0
+
+  function exportTraffic() {
+    if (!progress || progress.state === 'running') return
+    const runStatus = progress.state === 'complete' ? 'completo' : 'parcial'
+    const runScale = validDuration(progress.pixelsPerMeter) ? String(progress.pixelsPerMeter) : ''
+    const events = sessionRef.current?.events.slice(0, reportedEventsRef.current) ?? []
+    const rows = events.map((e) => `${e.time.toFixed(2)},${COCO[e.classId]},${e.direction > 0 ? '+1' : '-1'},${e.speedKmh?.toFixed(1) ?? ''},${runScale},${runStatus}`)
+    download(
+      `conteo-${runStatus}-${runScale ? `${runScale}px-m` : 'sin-escala'}.csv`,
+      ['tiempo_s,clase,sentido,velocidad_kmh,px_per_m,estado', ...rows].join('\n'),
+      'text/csv',
+    )
+  }
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="space-y-3">
         {task.type === 'exemplar' && <p className="text-sm text-slate-300">Arrastra un rectángulo alrededor de un solo objeto en la imagen; luego pulsa «Analizar» para contar los similares.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void sampleSource(sample).then(open)}>
+          <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
             <Sparkles size={16} /> Ejemplo
           </Button>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 hover:bg-slate-700">
@@ -357,26 +467,65 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener
               </Button>
             ) : (
-              <Button variant="primary" onClick={run} disabled={!ready}>
+              <Button variant="primary" onClick={run} disabled={!canAnalyze}>
                 {source?.kind === 'image' ? <ScanSearch size={16} /> : <Play size={16} />} Analizar
               </Button>
             )}
           </div>
         </div>
         <div className="relative flex justify-center overflow-hidden rounded-2xl border border-slate-800 bg-black/60">
+          <video
+            ref={videoRef}
+            muted
+            playsInline
+            aria-hidden="true"
+            className={source && source.kind !== 'image' ? 'pointer-events-none absolute inset-0 h-full w-full object-contain' : 'hidden'}
+          />
           <canvas
             ref={canvasRef}
             width={16}
             height={9}
             onPointerDown={onPointerDown}
             onPointerUp={onPointerUp}
-            className="max-h-[68vh] w-full touch-none object-contain"
-            style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: needsDrag || task.type === 'measure' || task.type === 'depth' ? 'crosshair' : 'default' }}
+            onPointerCancel={() => { dragRef.current = null }}
+            className="relative max-h-[68vh] w-full touch-none object-contain"
+            style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: (needsDrag && !(countLine && running)) || task.type === 'measure' || task.type === 'depth' ? 'crosshair' : 'default' }}
           />
-          <video ref={videoRef} muted playsInline className="hidden" />
-          {status && <div className="absolute bottom-3 left-3 rounded-lg bg-slate-950/85 px-3 py-1.5 text-xs text-cyan-200">{status}</div>}
+          {status && <div role="status" className="absolute bottom-3 left-3 rounded-lg bg-slate-950/85 px-3 py-1.5 text-xs text-cyan-200">{status}</div>}
         </div>
-        {error && <p className="rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
+        {source?.kind === 'video' && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-2">
+            <Button onClick={togglePlayback} disabled={!canPlay}>
+              {playing ? <Pause size={16} /> : <Play size={16} />} {playing ? 'Pausar' : 'Reproducir'}
+            </Button>
+            <input
+              type="range"
+              aria-label="Posición del video"
+              min="0"
+              max={videoDuration ?? 0}
+              step="0.01"
+              value={videoTime}
+              onChange={(e) => scrub(Number(e.target.value))}
+              disabled={!canPlay}
+              className="min-w-24 flex-1 accent-cyan-400"
+            />
+            <span className="pr-1 text-xs tabular-nums text-slate-300">{formatVideoTime(videoTime)} / {formatVideoTime(videoDuration ?? 0)}</span>
+          </div>
+        )}
+        {videoProgress && (
+          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs text-cyan-200">
+            <progress aria-label="Progreso del análisis" value={percent} max={100} className="block h-2 w-full accent-cyan-400" />
+            <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <span aria-live={videoProgress.state === 'running' ? 'off' : 'polite'}>
+                {videoProgress.state === 'complete' ? 'Completado' :
+                  videoProgress.state === 'stopped' ? `Detenido en ${videoProgress.time.toFixed(1)}s / ${videoProgress.duration.toFixed(1)}s (parcial)` :
+                  `Analizando video: ${videoProgress.time.toFixed(1)} s de ${videoProgress.duration.toFixed(1)} s`}
+              </span>
+              <span>{percent}%</span>
+            </div>
+          </div>
+        )}
+        {error && <p role="alert" className="rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
       </div>
 
       <div className="space-y-3">
@@ -423,6 +572,13 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 <Stat key={s.label} {...s} />
               ))}
             </div>
+            {countLine && progress && (
+              <p className="mt-2 text-xs text-slate-400">
+                {!validDuration(progress.pixelsPerMeter) ? 'Sin estimación de velocidad: falta una escala válida.' :
+                  progress.userScale ? `Estimación con escala configurada: ${progress.pixelsPerMeter} px/m.` :
+                  `Estimación sin calibrar: escala de referencia de ${progress.pixelsPerMeter} px/m.`}
+              </p>
+            )}
           </Card>
         )}
 
@@ -452,7 +608,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             <div className="space-y-3">
               {task.type in DEFAULT_THRESHOLD && (
                 <Field label={`${task.type === 'exemplar' ? 'Parecido mínimo' : 'Confianza mínima'} ${(settings.threshold * 100).toFixed(0)}%`}>
-                  <input type="range" min="0.1" max="0.9" step="0.05" value={settings.threshold} onChange={(e) => setSettings({ ...settings, threshold: Number(e.target.value) })} />
+                  <input type="range" min="0.1" max="0.9" step="0.05" value={settings.threshold} disabled={running && countLine} onChange={(e) => setSettings({ ...settings, threshold: Number(e.target.value) })} />
                 </Field>
               )}
               {task.type === 'detect' && task.zone === 'capacity' && (
@@ -460,12 +616,27 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                   <input type="number" min="1" className={`${inputClass} w-24`} value={settings.capacity} onChange={(e) => setSettings({ ...settings, capacity: Number(e.target.value) })} />
                 </Field>
               )}
-              {task.type === 'detect' && task.line && (
+              {countLine && (
                 <>
                   <Field label="Píxeles por metro">
-                    <input type="number" min="1" className={`${inputClass} w-24`} value={settings.pixelsPerMeter} onChange={(e) => setSettings({ ...settings, pixelsPerMeter: Number(e.target.value) })} />
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      className={`${inputClass} w-24`}
+                      value={settings.pixelsPerMeter || ''}
+                      disabled={running}
+                      onChange={(e) => {
+                        setUserScale(true)
+                        setSettings({ ...settings, pixelsPerMeter: Number(e.target.value) })
+                      }}
+                    />
                   </Field>
-                  <p className="text-xs text-slate-500">Arrastra sobre la imagen para mover la línea de conteo. La velocidad solo es fiable con cámara fija y esta escala calibrada a la distancia de los vehículos.</p>
+                  <p className="text-xs text-slate-400">
+                    {userScale ? 'Escala ingresada por el usuario.' : 'Escala de referencia sin calibrar.'}{' '}
+                    La velocidad es aproximada: usa una cámara fija y calibra la escala sobre el plano de la vía. Deja la escala vacía para solo contar.
+                  </p>
+                  <p className="text-xs text-slate-400">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo. El signo indica el lado hacia el que cruza el objeto.</p>
                 </>
               )}
               {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-slate-500">Arrastra sobre la imagen para dibujar la zona.</p>}
@@ -476,7 +647,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               )}
               {source?.kind === 'video' && (
                 <Field label="Fotogramas analizados por segundo">
-                  <select className={inputClass} value={fps} onChange={(e) => setFps(Number(e.target.value))}>
+                  <select className={inputClass} value={fps} disabled={running} onChange={(e) => setFps(Number(e.target.value))}>
                     {[2, 5, 8, 12, 15].map((v) => <option key={v}>{v}</option>)}
                   </select>
                 </Field>
@@ -501,16 +672,8 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           </Card>
         )}
 
-        {task.type === 'detect' && task.line && sessionRef.current && sessionRef.current.events.length > 0 && !running && (
-          <Button
-            onClick={() =>
-              download(
-                'conteo.csv',
-                ['tiempo_s,clase,sentido,velocidad_kmh', ...sessionRef.current!.events.map((e) => `${e.time.toFixed(2)},${COCO[e.classId]},${e.direction},${e.speedKmh?.toFixed(1) ?? ''}`)].join('\n'),
-                'text/csv',
-              )
-            }
-          >
+        {countLine && progress && progress.state !== 'running' && (
+          <Button onClick={exportTraffic}>
             <Download size={14} /> Exportar CSV
           </Button>
         )}
@@ -519,10 +682,48 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   )
 }
 
-function seek(video: HTMLVideoElement, time: number) {
-  return new Promise<void>((resolve) => {
-    if (Math.abs(video.currentTime - time) < 0.001) return resolve()
-    video.onseeked = () => resolve()
-    video.currentTime = time
+function validDuration(duration: number) {
+  return Number.isFinite(duration) && duration > 0
+}
+
+function formatVideoTime(time: number) {
+  const tenths = Math.floor(time * 10)
+  const minutes = String(Math.floor(tenths / 600)).padStart(2, '0')
+  const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, '0')
+  return `${minutes}:${seconds}.${tenths % 10}`
+}
+
+function videoError(video: HTMLVideoElement) {
+  return new Error(video.error?.code === 3 || video.error?.code === 4
+    ? 'No se pudo abrir el video. El archivo puede estar dañado o usar un formato no compatible.'
+    : 'No se pudo cargar el video. Vuelve a abrir el archivo o elige otro.')
+}
+
+function seek(video: HTMLVideoElement, time: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    if (video.error) return reject(videoError(video))
+    const listeners = new AbortController()
+    const finish = (failure?: unknown) => {
+      clearTimeout(timeout)
+      listeners.abort()
+      if (failure) reject(failure)
+      else resolve()
+    }
+    const ready = () => {
+      if (!video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - time) < 0.001) finish()
+    }
+    const timeout = setTimeout(() => finish(new Error('No se pudo leer un fotograma del video a tiempo. Prueba otro archivo.')), 10000)
+    const options = { signal: listeners.signal }
+    signal.addEventListener('abort', () => finish(signal.reason), options)
+    video.addEventListener('seeked', ready, options)
+    video.addEventListener('loadeddata', ready, options)
+    video.addEventListener('error', () => finish(videoError(video)), options)
+    try {
+      if (Math.abs(video.currentTime - time) >= 0.001) video.currentTime = time
+      ready()
+    } catch (e) {
+      finish(e)
+    }
   })
 }
