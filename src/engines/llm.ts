@@ -1,6 +1,7 @@
 import { Engine, loadLiteRtLm } from '@litert-lm/core'
 import { getDefaultModelCache } from '@litert-lm/core/model-cache'
 import { isLooping } from '../lib/analysis'
+import { LLMS } from './models'
 import { assetUrl, probeWebGpu, publish } from './runtime'
 
 export async function listCachedChatModels() {
