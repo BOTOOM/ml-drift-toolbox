@@ -89,7 +89,7 @@ export const TOOLS: Tool[] = [
   chat('meca', 'asistente-meca', 'Asistente mecatrónico', 'Electrónica, control, PLC, Arduino y mecanismos.', 'Eres un ingeniero mecatrónico experto en electrónica, control y automatización.', ['Código Arduino para controlar un servo con un potenciómetro', 'Explica un control PID y cómo sintonizarlo', '¿Cómo calculo la resistencia para un LED a 12 V?']),
 
   vision('ambiente', 'residuos', 'Clasificador de residuos', 'Sugiere en qué contenedor va cada objeto.', 'comida', { type: 'classify', guide: 'residuos' }),
-  vision('ambiente', 'plantas', 'Identificador de plantas', 'Reconoce entre 1081 especies vegetales por foto.', 'planta', { type: 'plant' }),
+  vision('ambiente', 'plantas', 'Identificador de plantas', 'Reconoce 1081 especies de plantas por foto. Si la especie no está en la lista (como el girasol), elige otra.', 'planta', { type: 'plant' }),
   vision('ambiente', 'fauna', 'Identificador de fauna y entorno', 'Clasifica animales y escenas entre 1000 categorías.', 'perro', { type: 'classify' }),
   vision('ambiente', 'cobertura', 'Cobertura vegetal y uso de suelo', 'Estima qué porcentaje de la vista urbana es vegetación, vía o construcción.', 'gente', { type: 'street' }),
   vision('ambiente', 'contaminacion', 'Localizador de basura y vertidos', 'Resalta basura, plásticos, humo o agua en la imagen.', 'gente', { type: 'prompt', prompts: [p('Basura', 'trash'), p('Plástico', 'plastic waste'), p('Humo', 'smoke'), p('Agua', 'water'), p('Árboles', 'trees')] }),

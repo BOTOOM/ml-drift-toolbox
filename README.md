@@ -40,6 +40,8 @@ Cada push a `main` publica en GitHub Pages (`.github/workflows/deploy-pages.yml`
 - El conteo por ejemplar compara apariencia: funciona con objetos iguales, vistos a la misma escala y orientación.
 - La búsqueda por texto (CLIPSeg) entiende inglés y es orientativa; no sirve como inspección de seguridad o
   estructural.
+- El identificador de plantas solo conoce las 1081 especies de PlantNet-300K; con otras responde una equivocada, a veces
+  con confianza alta.
 - Los modelos de lenguaje pequeños se equivocan. Gemma 4 responde mejor, pero pide más GPU y memoria.
 
 ## Archivos de ejemplo (`public/samples`)
@@ -50,7 +52,7 @@ Tomados de Wikimedia Commons; recortados o recomprimidos.
 |---|---|---|
 | `gente.jpg`, `obra.jpg` | Fotos de Fons Heijnsbroek | CC0 |
 | `persona.jpg` | [Man with crossed arms](https://commons.wikimedia.org/wiki/File:Man_with_crossed_arms_(Unsplash).jpg), Warren Wong | CC0 |
-| `planta.jpg` | [Elegant sunflower](https://commons.wikimedia.org/wiki/File:Elegant_sunflower_(Unsplash).jpg), Olia Gozha | CC0 |
+| `planta.jpg` | [Yellow pot marigold 02](https://commons.wikimedia.org/wiki/File:Yellow_pot_marigold_02.jpg), Kryesmin | CC0 |
 | `perro.jpg` | [Blonde dog in grass](https://commons.wikimedia.org/wiki/File:Blonde_dog_in_grass_(Unsplash).jpg), Razvan Antonescu | CC0 |
 | `comida.jpg` | Amy's Indian Vegetable Korma | CC0 |
 | `ladrillos.jpg` | A Red Brick Wall | CC0 |
