@@ -1,4 +1,6 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { Check, Copy } from 'lucide-react'
+import { useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { subscribe, telemetry } from '../engines/runtime'
 
 const styles = {
   primary: 'bg-cyan-400 text-slate-950 hover:bg-cyan-300 font-semibold',
@@ -14,6 +16,42 @@ export function Button({ variant = 'ghost', className = '', ...props }: ButtonHT
       {...props}
     />
   )
+}
+
+export function CopyButton({ text, label = 'Copiar', className = '' }: { text: string; label?: string; className?: string }) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch {
+      // Clipboard may be blocked in non-secure contexts.
+    }
+  }
+  return (
+    <Button className={className} onClick={() => void copy()}>
+      {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+      {copied ? 'Copiado' : label}
+    </Button>
+  )
+}
+
+export function useDownloadProgress() {
+  useSyncExternalStore(subscribe, () => telemetry.version)
+  return telemetry.progress
+}
+
+export function formatProgressText(progress: { label: string; loaded: number; total: number }): string {
+  const fmt = (b: number) => {
+    const mb = b / 1e6
+    return mb < 10 ? mb.toFixed(1) : mb.toFixed(0)
+  }
+  if (progress.total > 0) {
+    const pct = Math.min(100, Math.round((progress.loaded / progress.total) * 100))
+    return `Descargando ${progress.label} · ${fmt(progress.loaded)} / ${fmt(progress.total)} MB (${pct}%)`
+  }
+  return `Descargando ${progress.label} · ${fmt(progress.loaded)} MB`
 }
 
 export const Card = ({ title, children }: { title?: string; children: ReactNode }) => (

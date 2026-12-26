@@ -45,16 +45,21 @@ function AreaNavigation({ area, counts, select }: { area: AreaFilter; counts: Re
   )
 }
 
+const formatMb = (bytes: number) => {
+  const mb = bytes / 1e6
+  return mb < 10 ? mb.toFixed(1) : mb.toFixed(0)
+}
+
 function TelemetryBar() {
   const t = useTelemetry()
   const percent = t.progress?.total ? Math.min(100, (t.progress.loaded / t.progress.total) * 100) : 0
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-400">
       {t.progress ? (
-        <div className="w-56 max-w-full" role="status">
+        <div className="w-60 max-w-full" role="status">
           <div className="truncate">
-            Descargando {t.progress.label} · {(t.progress.loaded / 1e6).toFixed(0)} MB
-            {percent ? ` (${percent.toFixed(0)}%)` : ''}
+            Descargando {t.progress.label} · {formatMb(t.progress.loaded)}
+            {t.progress.total ? ` / ${formatMb(t.progress.total)} MB (${percent.toFixed(0)}%)` : ' MB'}
           </div>
           <div className="mt-1 h-1.5 rounded-full bg-slate-800">
             <div className="h-full rounded-full bg-cyan-400 transition-all" style={{ width: `${percent || 30}%` }} />
@@ -67,11 +72,11 @@ function TelemetryBar() {
           </span>
         )
       )}
-      <label className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {t.accelerator === 'wasm' ? <Cpu size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
+      <label className="flex min-w-0 flex-wrap items-center gap-1.5" title="Acelerador para los modelos locales">
+        {t.accelerator === 'wasm' || !hasWebGpu() ? <Cpu size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
         <span>Acelerador</span>
         <select aria-label="Acelerador" className={`${inputClass} min-h-11 max-w-full sm:min-h-0`} value={t.accelerator} onChange={(e) => publish({ accelerator: e.target.value as Accelerator })}>
-          <option value="auto">Automático</option>
+          <option value="auto">Automático{hasWebGpu() ? ' (WebGPU)' : ' (CPU)'}</option>
           <option value="webgpu" disabled={!hasWebGpu()}>GPU (WebGPU)</option>
           <option value="wasm">CPU (WebAssembly)</option>
         </select>

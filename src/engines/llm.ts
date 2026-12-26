@@ -1,25 +1,53 @@
 import { Engine, loadLiteRtLm } from '@litert-lm/core'
 import { isLooping } from '../lib/analysis'
-import { assetUrl, publish } from './runtime'
+import { assetUrl, probeWebGpu, publish } from './runtime'
 
 let current: { key: string; engine: Promise<Engine> } | null = null
+
+export function formatLlmError(error: unknown, modelLabel?: string): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  if (/out of memory|oom|allocation|memory/i.test(raw)) {
+    return `No hubo suficiente memoria para cargar ${modelLabel ?? 'el modelo'}. Prueba con SmolLM2 135M o Qwen3 0.6B.`
+  }
+  if (/failed to fetch|network|http \d+/i.test(raw)) {
+    return `No se pudo descargar ${modelLabel ?? 'el modelo'}. Verifica tu conexión e inténtalo de nuevo.`
+  }
+  if (/no gpu adapter|webgpu/i.test(raw)) {
+    return 'El chat local requiere un adaptador WebGPU activo (Chrome o Edge con aceleración por hardware). Las herramientas de visión y audio sí funcionan en CPU.'
+  }
+  return raw
+}
 
 function loadEngine(model: string | Blob, key: string, label: string): Promise<Engine> {
   if (current?.key === key) return current.engine
   const previous = current?.engine
   const engine = (async () => {
+    if (!(await probeWebGpu())) {
+      throw new Error('No GPU adapter found.')
+    }
     await previous?.then((e) => e.close()).catch(() => {})
     await loadLiteRtLm(assetUrl('wasm-lm/'))
-    return Engine.create({
-      model,
-      maxNumTokens: 4096,
-      onModelLoadProgress: ({ loadedBytes, totalBytes = 0 }) =>
-        publish({ progress: loadedBytes < totalBytes ? { label, loaded: loadedBytes, total: totalBytes } : null }),
-    })
+    try {
+      const created = await Engine.create({
+        model,
+        maxNumTokens: 4096,
+        onModelLoadProgress: ({ loadedBytes, totalBytes = 0 }) => {
+          if (totalBytes > 0 && loadedBytes >= totalBytes) {
+            publish({ progress: { label: `${label} (inicializando)`, loaded: totalBytes, total: totalBytes } })
+          } else if (loadedBytes > 0) {
+            publish({ progress: { label, loaded: loadedBytes, total: totalBytes } })
+          }
+        },
+      })
+      publish({ lastModel: label, backend: 'webgpu' })
+      return created
+    } finally {
+      publish({ progress: null })
+    }
   })().catch((e) => {
     current = null
     publish({ progress: null })
-    throw e
+    throw new Error(formatLlmError(e, label))
   })
   current = { key, engine }
   return engine

@@ -4,6 +4,7 @@ import { isNoiseTag, labelSpeakers, makeWhisperDetokenizer, normalize, segmentsF
 import { fetchText, Net, nextFrame, once } from './runtime'
 
 export async function decodeAudio(data: ArrayBuffer): Promise<Float32Array> {
+  if (data.byteLength === 0) throw new Error('El archivo de audio está vacío.')
   const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
   try {
     const buffer = await ctx.decodeAudioData(data)
@@ -13,6 +14,8 @@ export async function decodeAudio(data: ArrayBuffer): Promise<Float32Array> {
       for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / buffer.numberOfChannels
     }
     return mono
+  } catch (e) {
+    throw new Error(`No se pudo decodificar el audio (${e instanceof Error ? e.message : String(e)}). Prueba con otro formato (MP3, WAV, M4A o WebM).`)
   } finally {
     await ctx.close()
   }
@@ -111,21 +114,26 @@ export async function loadTranscriber(size: WhisperSize, diarize: boolean) {
     language: WhisperLanguage,
     speakers: number,
     onUpdate: (utterances: Utterance[], done: number, total: number) => void,
+    onStage?: (stage: string) => void,
   ): Promise<Utterance[]> => {
+    onStage?.('Detectando voz…')
     const segments = await vad(audio)
     const slice = (s: Segment) => audio.subarray(Math.floor(s.start * SAMPLE_RATE), Math.floor(s.end * SAMPLE_RATE))
     let labels = segments.map(() => 0)
     if (embedder && segments.length > 1) {
+      onStage?.(`Identificando hablantes (0/${segments.length})…`)
       const embeddings: Float32Array[] = []
-      for (const segment of segments) {
+      for (const [i, segment] of segments.entries()) {
         const [vector] = await embedder.run([{ data: kaldiFbank(slice(segment)), shape: [1, 500, 80] }])
         embeddings.push(normalize(vector))
+        onStage?.(`Identificando hablantes (${i + 1}/${segments.length})…`)
         await nextFrame()
       }
       labels = labelSpeakers(embeddings, segments.map((s) => s.end - s.start), speakers)
     }
     const utterances: Utterance[] = []
     for (const [i, segment] of segments.entries()) {
+      onStage?.(`Transcribiendo fragmento ${i + 1} de ${segments.length}…`)
       const text = await whisper(slice(segment), language)
       if (text && !isNoiseTag(text)) utterances.push({ ...segment, speaker: labels[i], text })
       onUpdate([...utterances], i + 1, segments.length)
