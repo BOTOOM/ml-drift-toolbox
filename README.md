@@ -1,2 +1,61 @@
-# ml-drift-toolbox
-On-device AI/ML toolbox powered by LiteRT and ML Drift (WebGPU) for vision, video, audio, chat, and professional workflows.
+# ML Drift Toolbox
+
+49 herramientas de IA que corren en el navegador con [LiteRT.js](https://ai.google.dev/edge/litert/web) y
+[LiteRT-LM](https://ai.google.dev/edge/litert-lm), cuyo backend de GPU es
+[ML Drift](https://github.com/google-ai-edge/ml-drift). Las fotos, videos, audios y textos no salen del equipo.
+
+**Demo:** https://botoom.github.io/ml-drift-toolbox/
+
+## Áreas
+
+Ingeniería civil, seguridad en el trabajo, mecatrónica, ambiental, cocina, legal y documentos, audio y lenguaje,
+y vida diaria.
+
+- **Visión:** conteo de tráfico con línea y velocidad, conteo de objetos a partir de un ejemplar (ladrillos, piezas),
+  medición de distancias y áreas, profundidad, zonas restringidas, aforo, postura, rostros, OCR, fondo, especies
+  vegetales y búsqueda por texto. Funcionan con fotos, video o cámara en vivo.
+- **Audio:** transcripción con separación de hablantes y detector de sonidos.
+- **Chat:** asistentes por área y traductor con un modelo de lenguaje local.
+
+## Desarrollo
+
+Requiere Node 24 y pnpm.
+
+```bash
+pnpm install
+pnpm dev        # http://localhost:5173
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+Cada push a `main` publica en GitHub Pages (`.github/workflows/deploy-pages.yml`).
+
+## Qué esperar
+
+- Usa Chrome o Edge recientes. El chat necesita WebGPU; la visión y el audio también funcionan en CPU (WASM).
+- Los modelos se descargan de Hugging Face la primera vez (de menos de 1 MB a 2 GB) y quedan en la caché del
+  navegador.
+- La velocidad solo es fiable con cámara fija y la escala "píxeles por metro" calibrada.
+- El conteo por ejemplar compara apariencia: funciona con objetos iguales, vistos a la misma escala y orientación.
+- La búsqueda por texto (CLIPSeg) entiende inglés y es orientativa; no sirve como inspección de seguridad o
+  estructural.
+- Los modelos de lenguaje pequeños se equivocan. Gemma 4 responde mejor, pero pide más GPU y memoria.
+
+## Archivos de ejemplo (`public/samples`)
+
+Tomados de Wikimedia Commons; recortados o recomprimidos.
+
+| Archivo | Origen y autor | Licencia |
+|---|---|---|
+| `gente.jpg`, `obra.jpg` | Fotos de Fons Heijnsbroek | CC0 |
+| `persona.jpg` | [Man with crossed arms](https://commons.wikimedia.org/wiki/File:Man_with_crossed_arms_(Unsplash).jpg), Warren Wong | CC0 |
+| `planta.jpg` | [Elegant sunflower](https://commons.wikimedia.org/wiki/File:Elegant_sunflower_(Unsplash).jpg), Olia Gozha | CC0 |
+| `perro.jpg` | [Blonde dog in grass](https://commons.wikimedia.org/wiki/File:Blonde_dog_in_grass_(Unsplash).jpg), Razvan Antonescu | CC0 |
+| `comida.jpg` | Amy's Indian Vegetable Korma | CC0 |
+| `ladrillos.jpg` | A Red Brick Wall | CC0 |
+| `grieta.jpg` | [A crack in the wall](https://commons.wikimedia.org/wiki/File:A_crack_in_the_wall_-_geograph.org.uk_-_5721178.jpg), Bob Harvey | CC BY-SA 2.0 |
+| `trafico.webm` | [Street traffic](https://commons.wikimedia.org/wiki/File:Street_traffic.webm), youtube.com/user/Editor | CC BY 3.0 |
+| `conversacion.mp3` | [Interview with Thomas Rivinius](https://commons.wikimedia.org/wiki/File:Interview_with_Thomas_Rivinius_about_the_discovery_of_the_nearest_black_hole.oga), acagastya | CC0 |
+
+Cada modelo conserva su propia licencia (Apache-2.0, MIT, BSD-3-Clause y CC BY 4.0 para el de hablantes).

@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest'
+import { angle, extractAmounts, findTotal, isLooping, repCounter, wasteBin } from '../src/lib/analysis'
+import { ClipTokenizer, float16ToFloat32 } from '../src/lib/clipTokenizer'
+import { ctcDecode, textRegions } from '../src/lib/ctc'
+import { kaldiFbank, whisperMel } from '../src/lib/dsp'
+import { crossing, nms, pointInPolygon } from '../src/lib/geometry'
+import { findRegions } from '../src/lib/regions'
+import { clusterSpeakers, isNoiseTag, labelSpeakers, normalize, segmentsFromProbabilities } from '../src/lib/speech'
+import { matchTemplate } from '../src/lib/template'
+import { countCrossings, speedKmh, Tracker } from '../src/lib/tracker'
+import { decodeYolox } from '../src/lib/yolox'
+import { TOOLS, AREAS } from '../src/tools/catalog'
+
+const box = (x: number, classId = 2) => ({ x, y: 0, w: 20, h: 20, score: 0.9, classId })
+
+describe('catalog', () => {
+  it('offers at least five tools in every area, with unique ids', () => {
+    for (const area of AREAS) expect(TOOLS.filter((t) => t.area === area.id).length).toBeGreaterThanOrEqual(5)
+    expect(new Set(TOOLS.map((t) => t.id)).size).toBe(TOOLS.length)
+  })
+})
+
+describe('counting', () => {
+  it('suppresses overlapping boxes of the same class only', () => {
+    expect(nms([box(0), box(2), box(2, 3)], 0.5)).toHaveLength(2)
+  })
+
+  it('detects zone membership and line crossing direction', () => {
+    const square = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]
+    expect(pointInPolygon({ x: 5, y: 5 }, square)).toBe(true)
+    expect(pointInPolygon({ x: 15, y: 5 }, square)).toBe(false)
+    const a = { x: 5, y: 0 }
+    const b = { x: 5, y: 10 }
+    expect(crossing({ x: 0, y: 5 }, { x: 10, y: 5 }, a, b)).toBe(-crossing({ x: 10, y: 5 }, { x: 0, y: 5 }, a, b))
+    expect(crossing({ x: 0, y: 20 }, { x: 10, y: 20 }, a, b)).toBe(0)
+  })
+
+  it('counts a tracked vehicle once and estimates its speed', () => {
+    const tracker = new Tracker()
+    const events = []
+    for (let i = 0; i < 10; i++) {
+      const tracks = tracker.update([box(i * 10)], i / 10)
+      events.push(...countCrossings(tracks, { x: 55, y: -50 }, { x: 55, y: 50 }, i / 10, 10))
+    }
+    expect(events).toHaveLength(1)
+    // 10 px per 0.1 s at 10 px/m is 10 m/s.
+    expect(speedKmh(tracker.tracks[0], 10)).toBeCloseTo(36)
+  })
+
+  it('finds every copy of an exemplar', () => {
+    const data = new Float32Array(60 * 20)
+    for (const left of [2, 22, 42]) for (let y = 4; y < 12; y++) for (let x = 0; x < 10; x++) data[y * 60 + left + x] = 100 + x * 10 + y
+    const template = new Float32Array(12 * 10)
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 12; x++) template[y * 12 + x] = data[(y + 3) * 60 + x + 1]
+    expect(matchTemplate({ data, width: 60, height: 20 }, { data: template, width: 12, height: 10 }, 0.9)).toHaveLength(3)
+  })
+
+  it('finds connected regions', () => {
+    const map = new Float32Array(100)
+    for (const i of [11, 12, 21, 22, 77, 78, 87, 88]) map[i] = 1
+    expect(findRegions(map, 10, 10, 0.5, 2)).toHaveLength(2)
+  })
+})
+
+describe('model decoding', () => {
+  it('decodes a YOLOX cell into source pixels', () => {
+    const data = new Float32Array(3549 * 85)
+    const cell = 52 * 10 + 5
+    data.set([0.5, 0.5, Math.log(4), Math.log(2), 0.9], cell * 85)
+    data[cell * 85 + 5 + 2] = 1
+    const [found] = decodeYolox(data, 416, 0.5, 0.5)
+    expect(found.classId).toBe(2)
+    ;[56, 152, 64, 32].forEach((v, i) => expect([found.x, found.y, found.w, found.h][i]).toBeCloseTo(v, 4))
+  })
+
+  it('collapses CTC repeats and blanks', () => {
+    const steps = [1, 1, 0, 1, 2]
+    const logits = new Float32Array(steps.length * 3)
+    steps.forEach((c, t) => (logits[t * 3 + c] = 1))
+    expect(ctcDecode(logits, steps.length, ['', 'a', 'b']).text).toBe('aab')
+  })
+
+  it('boxes text regions', () => {
+    const prob = new Float32Array(64 * 64)
+    for (let y = 10; y < 20; y++) for (let x = 8; x < 40; x++) prob[y * 64 + x] = 0.9
+    expect(textRegions(prob, 64, 64)).toHaveLength(1)
+  })
+
+  it('tokenises with CLIP special tokens', () => {
+    const tokenizer = new ClipTokenizer({ 'a</w>': 320, 'dog</w>': 1929 }, '#version\nd o\ndo g</w>\n')
+    const { ids, eot } = tokenizer.encode('A dog')
+    expect(ids.slice(0, 4)).toEqual([49406, 320, 1929, 49407])
+    expect(ids).toHaveLength(77)
+    expect(eot).toBe(3)
+  })
+
+  it('reads half floats', () => {
+    expect([...float16ToFloat32(new Uint8Array([0x00, 0x3c, 0x00, 0xc0]))]).toEqual([1, -2])
+  })
+})
+
+describe('audio', () => {
+  it('produces the feature shapes the models expect', () => {
+    const tone = Float32Array.from({ length: 16000 }, (_, i) => Math.sin(i / 3) * 0.5)
+    expect(whisperMel(tone)).toHaveLength(80 * 3000)
+    const fbank = kaldiFbank(tone)
+    expect(fbank).toHaveLength(500 * 80)
+    expect(fbank.every(Number.isFinite)).toBe(true)
+  })
+
+  it('splits voice activity into segments', () => {
+    const probs = [...Array(20).fill(0.9), ...Array(30).fill(0), ...Array(20).fill(0.9)]
+    expect(segmentsFromProbabilities(probs, 0.032)).toHaveLength(2)
+  })
+
+  it('groups embeddings by speaker', () => {
+    const v = (...n: number[]) => normalize(Float32Array.from(n))
+    const voices = [v(1, 0), v(0, 1), v(0.95, 0.1), v(0.1, 0.95)]
+    expect(clusterSpeakers(voices)).toEqual([0, 1, 0, 1])
+    expect(clusterSpeakers(voices, 0.7, 1)).toEqual([0, 0, 0, 0])
+  })
+})
+
+describe('calculations', () => {
+  it('computes joint angles and repetitions', () => {
+    expect(angle({ x: 1, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 1 })).toBeCloseTo(90)
+    const count = repCounter()
+    expect([170, 90, 170, 90, 170].map(count).at(-1)).toBe(2)
+  })
+
+  it('reads amounts and suggests a waste bin', () => {
+    expect(extractAmounts(['Cemento 32.500', 'IVA 3,50', 'NIT 900.123.456-7'])).toEqual([32500, 3.5])
+    expect(findTotal(['Arena 85.000', 'TOTAL', '117.500', 'Recibido 200.000'])).toBe(117500)
+    expect(findTotal(['1.200', '3.400'])).toBe(3400)
+    expect(wasteBin('water bottle')).toMatch(/Reciclable/)
+    expect(wasteBin('banana')).toMatch(/Orgánico/)
+  })
+})
+
+describe('speaker labels', () => {
+  it('lets short clips join a speaker instead of creating one', () => {
+    const a = new Float32Array([1, 0, 0])
+    const b = new Float32Array([0, 1, 0])
+    const noise = new Float32Array([0.1, 0.2, 0.97])
+    expect(labelSpeakers([noise, a, b, a], [1, 5, 6, 4])).toEqual([0, 1, 0, 1])
+  })
+
+  it('recognises noise tags', () => {
+    expect(isNoiseTag('[Cough]')).toBe(true)
+    expect(isNoiseTag(' (music) ')).toBe(true)
+    expect(isNoiseTag('Yes [laughs] indeed')).toBe(false)
+  })
+})
+
+describe('generation guard', () => {
+  it('detects a model stuck repeating a sentence', () => {
+    expect(isLooping('La capital es París. '.repeat(4))).toBe(true)
+    expect(isLooping('1. Casco\n2. Guantes\n3. Botas\n4. Gafas\n5. Arnés y línea de vida certificada.')).toBe(false)
+  })
+})
