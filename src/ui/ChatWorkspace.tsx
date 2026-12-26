@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createChat, type Chat } from '../engines/llm'
 import { LLMS } from '../engines/models'
 import { hasWebGpu, subscribe, telemetry } from '../engines/runtime'
-import { Button, Card, CopyButton, errorText, Field, formatProgressText, inputClass, useDownloadProgress } from './common'
+import { Button, Card, CopyButton, errorText, formatProgressText, inputClass, useDownloadProgress } from './common'
 
 const LANGUAGES = ['español', 'inglés', 'portugués', 'francés', 'alemán', 'italiano', 'chino', 'japonés']
 const MAX_ATTACH_CHARS = 8000
