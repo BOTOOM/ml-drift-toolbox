@@ -4,7 +4,7 @@ import { loadClassifier, loadDepth, loadDetector, loadFaceDetector, loadPlantIde
 import { angle, extractAmounts, findPlates, findTotal, repCounter, wasteBin } from '../lib/analysis'
 import { pointInPolygon, type Detection, type Point } from '../lib/geometry'
 import { context, heat, makeCanvas, type Frame } from '../lib/image'
-import { CITYSCAPES, COCO } from '../lib/labels'
+import { CITYSCAPES, CLASS, COCO } from '../lib/labels'
 import { findRegions } from '../lib/regions'
 import { gray, matchTemplate } from '../lib/template'
 import { anchor, countCrossings, speedKmh, Tracker, type CrossEvent } from '../lib/tracker'
@@ -68,6 +68,31 @@ function overlay(ctx: CanvasRenderingContext2D, width: number, height: number, p
 
 const rectPolygon = ([a, b]: [Point, Point]) => [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }]
 
+export function drawCountingLine(ctx: CanvasRenderingContext2D, [a, b]: Marks['line']) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y)
+  if (!length) return
+  const unit = Math.max(1, ctx.canvas.width / 640)
+  ctx.save()
+  ctx.strokeStyle = ctx.fillStyle = '#fbbf24'
+  ctx.lineWidth = 3 * unit
+  ctx.beginPath()
+  ctx.moveTo(a.x, a.y)
+  ctx.lineTo(b.x, b.y)
+  ctx.stroke()
+  ctx.font = `600 ${12 * unit}px system-ui`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.strokeStyle = '#020617'
+  for (const direction of [1, -1]) {
+    const x = (a.x + b.x) / 2 - direction * (b.y - a.y) / length * 14 * unit
+    const y = (a.y + b.y) / 2 + direction * (b.x - a.x) / length * 14 * unit
+    const label = direction > 0 ? '+1' : '-1'
+    ctx.strokeText(label, x, y)
+    ctx.fillText(label, x, y)
+  }
+  ctx.restore()
+}
+
 const tally = (labels: string[]) => {
   const counts = new Map<string, number>()
   labels.forEach((l) => counts.set(l, (counts.get(l) ?? 0) + 1))
@@ -103,7 +128,7 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
         if (within) inside++
         const track = tracks?.find((t) => t.id === d.id)
         const speed = track && task.line ? speedKmh(track, settings.pixelsPerMeter) : null
-        const label = `${COCO[d.classId]}${d.id ? ` #${d.id}` : ''}${speed ? ` ${speed.toFixed(0)} km/h` : ''} ${(d.score * 100).toFixed(0)}%`
+        const label = `${COCO[d.classId]}${d.id ? ` #${d.id}` : ''}${speed !== null ? ` ${speed.toFixed(0)} km/h` : ''} ${(d.score * 100).toFixed(0)}%`
         drawBox(ctx, d, label, within ? '#fb7185' : PALETTE[d.classId % PALETTE.length])
       }
       const stats: Result['stats'] = []
@@ -111,16 +136,13 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       if (task.line) {
         const [a, b] = marks.line
         if (tracks) session.events.push(...countCrossings(tracks, a, b, time, settings.pixelsPerMeter))
-        ctx.strokeStyle = '#fbbf24'
-        ctx.lineWidth = 3 * Math.max(1, ctx.canvas.width / 640)
-        ctx.beginPath()
-        ctx.moveTo(a.x, a.y)
-        ctx.lineTo(b.x, b.y)
-        ctx.stroke()
-        const speeds = session.events.flatMap((e) => (e.speedKmh ? [e.speedKmh] : []))
+        drawCountingLine(ctx, marks.line)
+        const speeds = session.events.flatMap((e) => e.classId !== CLASS.person && e.speedKmh !== null ? [e.speedKmh] : [])
         stats.push(
           { label: 'cruzaron la línea', value: session.events.length },
-          { label: 'velocidad media (km/h)', value: speeds.length ? (speeds.reduce((s, v) => s + v, 0) / speeds.length).toFixed(1) : '—' },
+          { label: 'velocidad media vehicular (km/h)', value: speeds.length ? (speeds.reduce((s, v) => s + v, 0) / speeds.length).toFixed(1) : '—' },
+          { label: 'Sentido A (+1)', value: session.events.filter((e) => e.direction === 1).length },
+          { label: 'Sentido B (-1)', value: session.events.filter((e) => e.direction === -1).length },
         )
         items = [
           ...tally(session.events.map((e) => COCO[e.classId])).map(([label, n]) => `Cruzaron · ${label}: ${n}`),

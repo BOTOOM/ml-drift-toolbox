@@ -4,6 +4,7 @@ import { ClipTokenizer, float16ToFloat32 } from '../src/lib/clipTokenizer'
 import { ctcDecode, textRegions } from '../src/lib/ctc'
 import { kaldiFbank, whisperMel } from '../src/lib/dsp'
 import { crossing, nms, pointInPolygon } from '../src/lib/geometry'
+import { CLASS } from '../src/lib/labels'
 import { findRegions } from '../src/lib/regions'
 import { clusterSpeakers, isNoiseTag, labelSpeakers, normalize, segmentsFromProbabilities } from '../src/lib/speech'
 import { matchTemplate } from '../src/lib/template'
@@ -57,6 +58,57 @@ describe('counting', () => {
     expect(events).toHaveLength(1)
     // 10 px per 0.1 s at 10 px/m is 10 m/s.
     expect(speedKmh(tracker.tracks[0], 10)).toBeCloseTo(36)
+  })
+
+  it('associates nearby detections only with tracks of the same class', () => {
+    const tracker = new Tracker()
+    const [car, motorcycle] = tracker.update([box(0, CLASS.car), box(6, CLASS.motorcycle)], 0)
+    const tracks = tracker.update([box(0, CLASS.motorcycle), box(6, CLASS.car)], 0.1)
+    expect(tracks.map(({ id, classId, x }) => [id, classId, x])).toEqual([
+      [car.id, CLASS.car, 6],
+      [motorcycle.id, CLASS.motorcycle, 0],
+    ])
+    expect(tracker.update([box(6, CLASS.truck)], 0.2)[0].hits).toBe(1)
+  })
+
+  it('does not count a touch and retreat, but counts moving through a sampled touch', () => {
+    const a = { x: 20, y: 0 }
+    const b = { x: 20, y: 40 }
+    const touch = { x: 20, y: 18 }
+    expect(crossing({ x: 25, y: 18 }, touch, a, b)).toBe(0)
+    expect(crossing(touch, { x: 25, y: 18 }, a, b)).toBe(0)
+    const tracker = new Tracker()
+    const events = [15, 10, 15, 10, 5].map((x, time) => countCrossings(tracker.update([box(x)], time), a, b, time, 10))
+    expect(events.map((frame) => frame.length)).toEqual([0, 0, 0, 0, 1])
+    expect(events[4][0].direction).toBe(1)
+  })
+
+  it('does not count moving across an extension of the line through a sampled touch', () => {
+    const tracker = new Tracker()
+    const a = { x: 20, y: 18 }
+    const b = { x: 20, y: 28 }
+    const events = [[5, 5], [10, 13], [15, 5]].flatMap(([x, y], time) =>
+      countCrossings(tracker.update([{ ...box(x), y }], time), a, b, time, 10),
+    )
+    expect(events).toEqual([])
+  })
+
+  it('counts separate classes in both directions across the same line', () => {
+    const tracker = new Tracker()
+    const a = { x: 20, y: 0 }
+    const b = { x: 20, y: 50 }
+    const frame = (x: number) => [
+      box(x, CLASS.car),
+      { ...box(20 - x, CLASS.motorcycle), y: 8 },
+      { ...box(x, CLASS.truck), y: 16 },
+      { ...box(20 - x, CLASS.person), y: 24 },
+    ]
+    expect(countCrossings(tracker.update(frame(5), 0), a, b, 0, 40)).toEqual([])
+    const events = countCrossings(tracker.update(frame(15), 1), a, b, 1, 40)
+    expect(events.map(({ classId, direction }) => [classId, direction])).toEqual([
+      [CLASS.car, -1], [CLASS.motorcycle, 1], [CLASS.truck, -1], [CLASS.person, 1],
+    ])
+    expect(countCrossings(tracker.update(frame(5), 2), a, b, 2, 40)).toEqual([])
   })
 
   it('finds every copy of an exemplar', () => {
