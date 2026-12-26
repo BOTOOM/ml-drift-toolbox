@@ -32,6 +32,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
+  const [ready, setReady] = useState(false)
   const [fps, setFps] = useState(8)
   const [size, setSize] = useState({ width: 16, height: 9 })
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -86,6 +87,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
 
   const open = useCallback((next: Source) => {
     stop()
+    setReady(false)
     sessionRef.current = null
     frameRef.current.width = 1
     setResult(null)
@@ -113,24 +115,38 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       image.onload = () => {
         grab(image)
         show()
+        setReady(true)
       }
       image.onerror = () => setError('No se pudo abrir la imagen.')
       image.src = source.url
-      return
+      return () => {
+        image.onload = null
+        image.onerror = null
+      }
     }
     const video = videoRef.current!
+    let preview = 0
+    let firstFrame: number | undefined
+    let active = true
+    video.onerror = () => setError('No se pudo abrir el video.')
+    video.onloadeddata = () => {
+      firstFrame = video.requestVideoFrameCallback(() => {
+        if (source.kind === 'video') video.pause()
+        grab(video)
+        show()
+        setReady(true)
+      })
+      void video.play().catch(() => {
+        if (active) setError('No se pudo mostrar el video.')
+      })
+    }
     if (source.kind === 'camera') {
       video.srcObject = source.stream
-      void video.play()
     } else {
       video.srcObject = null
       video.src = source.url
+      video.load()
     }
-    video.onloadeddata = () => {
-      grab(video)
-      show()
-    }
-    let preview = 0
     if (source.kind === 'camera') {
       const id = runRef.current
       const tick = () => {
@@ -143,6 +159,11 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       preview = requestAnimationFrame(tick)
     }
     return () => {
+      active = false
+      video.onloadeddata = null
+      video.onerror = null
+      if (firstFrame !== undefined) video.cancelVideoFrameCallback(firstFrame)
+      video.pause()
       cancelAnimationFrame(preview)
       if (source.kind === 'camera') source.stream.getTracks().forEach((t) => t.stop())
     }
@@ -169,7 +190,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   }
 
   async function run() {
-    if (!source) return
+    if (!source || !ready) return
     stop()
     const id = ++runRef.current
     setError('')
@@ -308,6 +329,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="space-y-3">
+        {task.type === 'exemplar' && <p className="text-sm text-slate-300">Arrastra un rectángulo alrededor de un solo objeto en la imagen; luego pulsa «Analizar» para contar los similares.</p>}
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void sampleSource(sample).then(open)}>
             <Sparkles size={16} /> Ejemplo
@@ -328,14 +350,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           <Button onClick={startCamera}>
             <Camera size={16} /> Cámara en vivo
           </Button>
-          {source?.kind === 'camera' && <Button onClick={snapshot}>Tomar foto</Button>}
+          {source?.kind === 'camera' && <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>}
           <div className="ml-auto flex gap-2">
             {running ? (
               <Button variant="primary" onClick={stop}>
                 {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener
               </Button>
             ) : (
-              <Button variant="primary" onClick={run} disabled={!source}>
+              <Button variant="primary" onClick={run} disabled={!ready}>
                 {source?.kind === 'image' ? <ScanSearch size={16} /> : <Play size={16} />} Analizar
               </Button>
             )}
@@ -344,8 +366,8 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
         <div className="relative flex justify-center overflow-hidden rounded-2xl border border-slate-800 bg-black/60">
           <canvas
             ref={canvasRef}
-            width={size.width}
-            height={size.height}
+            width={16}
+            height={9}
             onPointerDown={onPointerDown}
             onPointerUp={onPointerUp}
             className="max-h-[68vh] w-full touch-none object-contain"

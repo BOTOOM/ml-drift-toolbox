@@ -79,6 +79,15 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
           <div ref={end} />
         </div>
         {error && <p className="mx-4 mb-2 rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
+        {translator && (
+          <div className="px-3 pb-3">
+            <Field label="Traducir al">
+              <select className={`${inputClass} min-h-11 sm:min-h-0`} value={target} onChange={(e) => setTarget(e.target.value)}>
+                {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
+              </select>
+            </Field>
+          </div>
+        )}
         <form
           className="flex items-end gap-2 border-t border-slate-800 p-3"
           onSubmit={(e) => {
@@ -100,7 +109,8 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             />
           </label>
           <textarea
-            className={`${inputClass} flex-1 resize-none`}
+            aria-label={translator ? 'Texto a traducir' : 'Mensaje'}
+            className={`${inputClass} min-w-0 flex-1 resize-none`}
             rows={3}
             value={draft}
             placeholder={translator ? 'Texto a traducir…' : 'Escribe tu mensaje…'}
@@ -113,9 +123,9 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             }}
           />
           {busy ? (
-            <Button onClick={stop} title="Detener"><Square size={16} /></Button>
+            <Button onClick={stop} aria-label="Detener respuesta" className="min-h-11 min-w-11"><Square size={16} aria-hidden="true" /></Button>
           ) : (
-            <Button type="submit" variant="primary" disabled={!draft.trim()}><Send size={16} /></Button>
+            <Button type="submit" variant="primary" aria-label={translator ? 'Traducir texto' : 'Enviar mensaje'} className="min-h-11 min-w-11" disabled={!draft.trim()}><Send size={16} aria-hidden="true" /></Button>
           )}
         </form>
       </div>
@@ -139,13 +149,6 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
               …o usar un archivo .litertlm propio
               <input type="file" accept=".litertlm,.task" className="hidden" onChange={(e) => { reset(); setCustom(e.target.files?.[0] ?? null) }} />
             </label>
-            {translator && (
-              <Field label="Traducir al">
-                <select className={inputClass} value={target} onChange={(e) => setTarget(e.target.value)}>
-                  {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
-                </select>
-              </Field>
-            )}
             <Button onClick={() => { reset(); setMessages([]) }} disabled={busy}>
               <Trash2 size={14} /> Nueva conversación
             </Button>
