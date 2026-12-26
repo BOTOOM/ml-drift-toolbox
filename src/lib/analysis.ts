@@ -39,6 +39,9 @@ export function extractAmounts(lines: string[]): number[] {
 }
 
 /** The amount printed on the "total" line, or on the line right after it; otherwise the largest one. */
+export const findPlates = (lines: string[]): string[] =>
+  lines.flatMap((line) => line.match(/(?<![A-Z0-9])[A-Z]{3}[\s·-]?(?:\d{3}|\d{2}[A-Z])(?![A-Z0-9]|[.,-]\d)/g) ?? [])
+
 export function findTotal(lines: string[]): number | null {
   const index = lines.findIndex((line) => /\btotal\b/i.test(line))
   if (index >= 0) {

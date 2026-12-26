@@ -1,7 +1,7 @@
 import { loadClipSeg, CLIPSEG_SIZE } from '../engines/clipseg'
 import { loadOcr } from '../engines/ocr'
 import { loadClassifier, loadDepth, loadDetector, loadFaceDetector, loadPlantIdentifier, loadPose, loadSelfieSegmenter, loadStreetSegmenter, type DepthMap, type Keypoint } from '../engines/vision'
-import { angle, extractAmounts, findTotal, repCounter, wasteBin } from '../lib/analysis'
+import { angle, extractAmounts, findPlates, findTotal, repCounter, wasteBin } from '../lib/analysis'
 import { pointInPolygon, type Detection, type Point } from '../lib/geometry'
 import { context, heat, makeCanvas, type Frame } from '../lib/image'
 import { CITYSCAPES, COCO } from '../lib/labels'
@@ -301,8 +301,8 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     session.analyze = async (frame, ctx, { onStatus }) => {
       const lines = await read(frame, (done, total) => onStatus(`Leyendo línea ${done} de ${total}`))
       lines.forEach((l) => drawBox(ctx, l.box, '', '#22d3ee'))
-      let texts = lines.map((l) => l.text)
-      if (task.post === 'plate') texts = texts.map((t) => (/^[A-Z]{3}[\s·-]?\d{2,3}[A-Z]?$/i.test(t.trim()) ? `🚘 Placa: ${t}` : t))
+      const texts = lines.map((l) => l.text)
+      const plates = task.post === 'plate' ? findPlates(texts) : []
       const amounts = task.post === 'total' ? extractAmounts(texts) : []
       return {
         stats: [
@@ -313,8 +313,9 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
                 { label: 'valores encontrados', value: amounts.length },
               ]
             : []),
+          ...(task.post === 'plate' ? [{ label: 'placas detectadas', value: plates.length }] : []),
         ],
-        items: [],
+        items: plates.map((plate) => `🚘 Placa: ${plate}`),
         text: texts.join('\n'),
       }
     }

@@ -410,13 +410,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               <Field label="Precio por unidad">
                 <input type="number" className={`${inputClass} w-28`} value={unitPrice} onChange={(e) => setUnitPrice(Number(e.target.value))} />
               </Field>
-              <Field label="Unidades por m²">
-                <input type="number" className={`${inputClass} w-28`} value={perSquareMeter} onChange={(e) => setPerSquareMeter(Number(e.target.value))} />
-              </Field>
+              {task.unit === 'ladrillos' && (
+                <Field label="Unidades por m²">
+                  <input type="number" className={`${inputClass} w-28`} value={perSquareMeter} onChange={(e) => setPerSquareMeter(Number(e.target.value))} />
+                </Field>
+              )}
               {typeof count === 'number' && (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <Stat label="costo estimado" value={(count * unitPrice).toLocaleString('es')} />
-                  <Stat label="m² equivalentes" value={perSquareMeter > 0 ? (count / perSquareMeter).toFixed(2) : '—'} />
+                  {task.unit === 'ladrillos' && <Stat label="m² equivalentes" value={perSquareMeter > 0 ? (count / perSquareMeter).toFixed(2) : '—'} />}
                 </div>
               )}
             </div>

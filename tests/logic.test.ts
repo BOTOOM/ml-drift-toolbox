@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { angle, extractAmounts, findTotal, isLooping, repCounter, wasteBin } from '../src/lib/analysis'
+import { angle, extractAmounts, findPlates, findTotal, isLooping, repCounter, wasteBin } from '../src/lib/analysis'
 import { ClipTokenizer, float16ToFloat32 } from '../src/lib/clipTokenizer'
 import { ctcDecode, textRegions } from '../src/lib/ctc'
 import { kaldiFbank, whisperMel } from '../src/lib/dsp'
@@ -132,6 +132,7 @@ describe('calculations', () => {
     expect(extractAmounts(['Cemento 32.500', 'IVA 3,50', 'NIT 900.123.456-7'])).toEqual([32500, 3.5])
     expect(findTotal(['Arena 85.000', 'TOTAL', '117.500', 'Recibido 200.000'])).toBe(117500)
     expect(findTotal(['1.200', '3.400'])).toBe(3400)
+    expect(findPlates(['NIT 900.123.456-7', 'Placa entrega:ABC 123', 'XYZ-45D', 'Cemento 50kg'])).toEqual(['ABC 123', 'XYZ-45D'])
     expect(wasteBin('water bottle')).toMatch(/Reciclable/)
     expect(wasteBin('banana')).toMatch(/Orgánico/)
   })
