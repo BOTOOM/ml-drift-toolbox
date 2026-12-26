@@ -1,8 +1,28 @@
 import { Engine, loadLiteRtLm } from '@litert-lm/core'
+import { getDefaultModelCache } from '@litert-lm/core/model-cache'
 import { isLooping } from '../lib/analysis'
 import { assetUrl, probeWebGpu, publish } from './runtime'
 
+export async function listCachedChatModels() {
+  const cached = (await getDefaultModelCache()?.list()) ?? []
+  return cached.map(({ key, url, hfPath, size }) => ({
+    id: key,
+    label: LLMS.find((model) => model.url === url || model.url === key)?.label
+      ?? (hfPath ?? url)?.split('/').pop() ?? 'Modelo de chat',
+    bytes: size,
+  }))
+}
+
+export async function deleteCachedChatModel(id: string): Promise<void> {
+  await getDefaultModelCache()?.delete(id)
+}
+
+export async function clearCachedChatModels(): Promise<void> {
+  await getDefaultModelCache()?.clear()
+}
+
 let current: { key: string; engine: Promise<Engine> } | null = null
+let runtime: ReturnType<typeof loadLiteRtLm> | undefined
 
 export function formatLlmError(error: unknown, modelLabel?: string): string {
   const raw = error instanceof Error ? error.message : String(error)
@@ -21,33 +41,32 @@ export function formatLlmError(error: unknown, modelLabel?: string): string {
 function loadEngine(model: string | Blob, key: string, label: string): Promise<Engine> {
   if (current?.key === key) return current.engine
   const previous = current?.engine
-  const engine = (async () => {
-    if (!(await probeWebGpu())) {
-      throw new Error('No GPU adapter found.')
-    }
+  const engine: Promise<Engine> = (async () => {
+    if (await probeWebGpu() !== 'available') throw new Error('No GPU adapter found.')
     await previous?.then((e) => e.close()).catch(() => {})
-    await loadLiteRtLm(assetUrl('wasm-lm/'))
-    try {
-      const created = await Engine.create({
-        model,
-        maxNumTokens: 4096,
-        onModelLoadProgress: ({ loadedBytes, totalBytes = 0 }) => {
-          if (totalBytes > 0 && loadedBytes >= totalBytes) {
-            publish({ progress: { label: `${label} (inicializando)`, loaded: totalBytes, total: totalBytes } })
-          } else if (loadedBytes > 0) {
-            publish({ progress: { label, loaded: loadedBytes, total: totalBytes } })
-          }
-        },
-      })
-      publish({ lastModel: label, backend: 'webgpu' })
-      return created
-    } finally {
-      publish({ progress: null })
-    }
+    runtime ??= loadLiteRtLm(assetUrl('wasm-lm/')).catch((error) => {
+      runtime = undefined
+      throw error
+    })
+    await runtime
+    return Engine.create({
+      model,
+      maxNumTokens: 4096,
+      onModelLoadProgress: ({ loadedBytes, totalBytes = 0 }) => {
+        if (current?.engine === engine && loadedBytes > 0) {
+          const initializing = totalBytes > 0 && loadedBytes >= totalBytes
+          publish({ progress: { label: initializing ? `${label} (inicializando)` : label, loaded: initializing ? totalBytes : loadedBytes, total: totalBytes } })
+        }
+      },
+    })
   })().catch((e) => {
-    current = null
-    publish({ progress: null })
-    throw new Error(formatLlmError(e, label))
+    if (current?.engine === engine) {
+      publish({ progress: null })
+      current = null
+    }
+    throw new Error(formatLlmError(e, label), { cause: e })
+  }).finally(() => {
+    if (current?.engine === engine) publish({ progress: null })
   })
   current = { key, engine }
   return engine
@@ -79,26 +98,35 @@ export async function createChat(
     thinkingConfig: { enableThinking: false },
     sessionConfig: { maxOutputTokens: 1024 },
   })
+  let cancelStream: (() => Promise<void>) | undefined
   const chat: Chat = {
     spent: false,
     async send(text, onText) {
       let answer = ''
-      for await (const chunk of conversation.sendMessageStream(text)) {
-        const content = chunk.content
-        if (typeof content === 'string') answer += content
-        else for (const item of content ?? []) if ('text' in item) answer += item.text
-        onText(stripThinking(answer))
-        // Leaving the loop early cancels the generation.
-        if (isLooping(answer)) {
-          chat.spent = true
-          break
+      const reader = conversation.sendMessageStream(text).getReader()
+      cancelStream = () => reader.cancel()
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done || chat.spent) break
+          const content = value.content
+          if (typeof content === 'string') answer += content
+          else for (const item of content ?? []) if ('text' in item) answer += item.text
+          onText(stripThinking(answer))
+          if (isLooping(answer)) {
+            chat.stop()
+            break
+          }
         }
+      } finally {
+        cancelStream = undefined
+        reader.releaseLock()
       }
       return stripThinking(answer)
     },
     stop: () => {
       chat.spent = true
-      conversation.cancel()
+      void cancelStream?.().catch(() => {})
     },
     close: () => void conversation.close(),
   }

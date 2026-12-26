@@ -8,7 +8,7 @@ import { context, makeCanvas } from '../lib/image'
 import { COCO } from '../lib/labels'
 import type { Sample, VisionTask } from '../tools/catalog'
 import { createSession, depthAt, drawCanvasLabel, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
-import { Button, Card, download, errorText, Field, inputClass, Stat } from './common'
+import { Button, Card, download, errorText, Field, fileLabelFocus, inputClass, Stat } from './common'
 import { sampleUrl } from './samples'
 
 type Source = { kind: 'image' | 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
@@ -50,6 +50,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   })
   const [result, setResult] = useState<Result | null>(null)
   const [status, setStatus] = useState('')
+  const [stoppedWhileLoading, setStoppedWhileLoading] = useState(false)
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<RunProgress | null>(null)
@@ -68,6 +69,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const marksRef = useRef(defaultMarks(0, 0))
   const settingsRef = useRef(settings)
   const runRef = useRef<AbortController | null>(null)
+  const loadingRun = useRef<AbortController | null>(null)
   const previewRef = useRef(true)
   const dragRef = useRef<Point | null>(null)
   const [points, setPoints] = useState<Point[]>([])
@@ -85,8 +87,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     videoRef.current?.pause()
     setRunning(false)
     setStatus('')
+    setStoppedWhileLoading(false)
     setProgress((p) => p?.state === 'running' ? { ...p, state: 'stopped' } : p)
   }, [])
+
+  function stopAnalysis() {
+    const stillLoading = loadingRun.current !== null && loadingRun.current === runRef.current
+    stop()
+    setStoppedWhileLoading(stillLoading)
+  }
 
   const show = useCallback(() => {
     const canvas = canvasRef.current
@@ -154,7 +163,10 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     }
   }, [sample, open])
 
-  useEffect(() => () => runRef.current?.abort(), [])
+  useEffect(() => () => {
+    runRef.current?.abort()
+    loadingRun.current = null
+  }, [])
 
   useEffect(() => {
     if (!source) return
@@ -271,6 +283,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     video.pause()
     setPlaying(false)
     setError('')
+    setStoppedWhileLoading(false)
     setRunning(true)
     const runSettings = settingsRef.current
     if (source.kind === 'video' || countLine) {
@@ -285,8 +298,16 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       if (signal.aborted) return
       let session = sessionRef.current
       if (!session || source.kind === 'image') {
-        setStatus('Cargando modelo (la primera vez se descarga)…')
-        session = await createSession(task, source.kind !== 'image')
+        loadingRun.current = controller
+        setStatus('Preparando el modelo… Si no está en caché, se descargará.')
+        try {
+          session = await createSession(task, source.kind !== 'image')
+        } finally {
+          if (loadingRun.current === controller) {
+            loadingRun.current = null
+            setStoppedWhileLoading(false)
+          }
+        }
       }
       if (signal.aborted) return
       sessionRef.current = session
@@ -471,6 +492,9 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   }, [reference, points, mode, task.type, ready, show])
 
   const count = result?.stats[0]?.value
+  const hasThreshold = task.type in DEFAULT_THRESHOLD
+  const hasBackgroundColor = task.type === 'people-mask' && task.effect === 'replace'
+  const hasFrameRate = task.type !== 'measure' && source?.kind === 'video'
   const canAnalyze = ready && (source?.kind !== 'video' || videoDuration !== null) && !invalidPrompt && !invalidCapacity
   const canPlay = ready && videoDuration !== null && !running
   const videoProgress = progress && progress.duration !== null ? { ...progress, duration: progress.duration } : null
@@ -497,12 +521,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
             <Sparkles size={16} /> Ejemplo
           </Button>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 hover:bg-slate-700">
+          <label className={`${fileLabelFocus} inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 hover:bg-slate-700`}>
             <ImagePlus size={16} /> Subir foto o video
             <input
               type="file"
               accept="image/*,video/*"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 const file = e.target.files?.[0]
                 if (file) open({ kind: file.type.startsWith('video') ? 'video' : 'image', url: URL.createObjectURL(file) })
@@ -516,8 +540,8 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           {source?.kind === 'camera' && <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>}
           {task.type !== 'measure' && <div className="ml-auto flex gap-2">
             {running ? (
-              <Button variant="primary" onClick={stop}>
-                {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener
+              <Button variant="primary" onClick={stopAnalysis}>
+                {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener análisis
               </Button>
             ) : (
               <Button variant="primary" onClick={run} disabled={!canAnalyze}>
@@ -526,6 +550,8 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             )}
           </div>}
         </div>
+        {stoppedWhileLoading && <p role="status" className="rounded-xl bg-cyan-400/10 p-3 text-sm text-cyan-100">Análisis detenido. La carga del modelo continúa en segundo plano.</p>}
+        {error && <p role="alert" className="rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
         <div className="relative flex justify-center overflow-hidden rounded-2xl border border-slate-800 bg-black/60">
           <video
             ref={videoRef}
@@ -576,7 +602,6 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             </div>
           </div>
         )}
-        {error && <p role="alert" className="rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
       </div>
 
       <div className="space-y-3">
@@ -589,7 +614,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 </Button>
               ))}
             </div>
-            <input className={`${inputClass} w-full`} value={settings.prompt} onChange={(e) => changePrompt(e.target.value)} placeholder="Descripción en inglés, p. ej. a red cup" aria-invalid={invalidPrompt} />
+            <input aria-label="Descripción del objeto en inglés" className={`${inputClass} w-full`} value={settings.prompt} onChange={(e) => changePrompt(e.target.value)} placeholder="Descripción en inglés, p. ej. a red cup" aria-invalid={invalidPrompt} />
             {invalidPrompt && <p role="alert" className="mt-2 text-xs text-rose-200">{PROMPT_REQUIRED}</p>}
             <p className="mt-2 text-xs text-slate-500">El modelo (CLIPSeg) entiende descripciones en inglés.</p>
             {task.ppe && <p className="mt-2 text-xs text-slate-400">Las regiones son coincidencias visuales orientativas; no cuentan equipos ni certifican el cumplimiento de seguridad.</p>}
@@ -661,10 +686,10 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           </Card>
         )}
 
-        {task.type !== 'measure' && (
+        {(hasThreshold || hasBackgroundColor || hasFrameRate) && (
           <Card title="Ajustes">
             <div className="space-y-3">
-              {task.type in DEFAULT_THRESHOLD && (
+              {hasThreshold && (
                 <Field label={`${task.type === 'exemplar' ? 'Parecido mínimo' : 'Confianza mínima'} ${(settings.threshold * 100).toFixed(0)}%`}>
                   <input type="range" min="0.1" max="0.9" step="0.05" value={settings.threshold} disabled={running && countLine} onChange={(e) => setSettings({ ...settings, threshold: Number(e.target.value) })} />
                 </Field>
@@ -701,12 +726,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 </>
               )}
               {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-slate-500">Arrastra sobre la imagen para dibujar la zona.</p>}
-              {task.type === 'people-mask' && task.effect === 'replace' && (
+              {hasBackgroundColor && (
                 <Field label="Color de fondo">
                   <input type="color" value={settings.color} onChange={(e) => setSettings({ ...settings, color: e.target.value })} />
                 </Field>
               )}
-              {source?.kind === 'video' && (
+              {hasFrameRate && (
                 <Field label="Fotogramas analizados por segundo">
                   <select className={inputClass} value={fps} disabled={running} onChange={(e) => setFps(Number(e.target.value))}>
                     {[2, 5, 8, 12, 15].map((v) => <option key={v}>{v}</option>)}

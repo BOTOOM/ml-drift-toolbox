@@ -2,7 +2,7 @@ import { AudioLines, Download, FileAudio, Mic, Sparkles, Square, Users } from 'l
 import { useEffect, useRef, useState } from 'react'
 import { decodeAudio, loadSoundClassifier, loadTranscriber, type SoundEvent, type Utterance, type WhisperLanguage, type WhisperSize } from '../engines/audio'
 import type { Sample } from '../tools/catalog'
-import { Button, Card, CopyButton, download, errorText, Field, formatProgressText, inputClass, Stat, useDownloadProgress } from './common'
+import { Button, Card, CopyButton, download, errorText, Field, fileLabelFocus, formatProgressText, inputClass, Stat, useDownloadProgress } from './common'
 import { sampleUrl } from './samples'
 
 const COLORS = ['text-cyan-300', 'text-lime-300', 'text-amber-300', 'text-pink-300', 'text-violet-300', 'text-rose-300']
@@ -146,12 +146,12 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
               <Sparkles size={16} /> Ejemplo
             </Button>
           )}
-          <label className={`inline-flex items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 ${status || recording ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:bg-slate-700'}`}>
+          <label className={`${fileLabelFocus} inline-flex items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 ${status || recording ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:bg-slate-700'}`}>
             <FileAudio size={16} /> Subir audio o video
             <input
               type="file"
               accept="audio/*,video/*"
-              className="hidden"
+              className="sr-only"
               disabled={!!status || recording}
               onChange={(e) => {
                 const file = e.target.files?.[0]
@@ -247,7 +247,7 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
             <Stat label="personas detectadas" value={<span className="inline-flex items-center gap-2"><Users size={20} /> {found.length}</span>} />
             <div className="mt-3 space-y-2">
               {found.map((i) => (
-                <input key={i} className={`${inputClass} w-full ${COLORS[i % COLORS.length]}`} placeholder={`Persona ${i + 1} (escribe su nombre)`} value={names[i] ?? ''} onChange={(e) => setNames({ ...names, [i]: e.target.value })} />
+                <input key={i} aria-label={`Nombre de la persona ${i + 1}`} className={`${inputClass} w-full ${COLORS[i % COLORS.length]}`} placeholder={`Persona ${i + 1} (escribe su nombre)`} value={names[i] ?? ''} onChange={(e) => setNames({ ...names, [i]: e.target.value })} />
               ))}
             </div>
           </Card>

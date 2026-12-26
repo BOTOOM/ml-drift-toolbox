@@ -1,11 +1,12 @@
 import { ArrowLeft, Cpu, Menu, Search, X, Zap } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import { MODELS, totalMb } from './engines/models'
-import { hasWebGpu, publish, subscribe, telemetry, type Accelerator } from './engines/runtime'
+import { probeWebGpu, publish, subscribe, telemetry, type Accelerator } from './engines/runtime'
 import { AREAS, searchTools, TOOLS, toolModels, type AreaId, type Tool } from './tools/catalog'
 import { AudioWorkspace } from './ui/AudioWorkspace'
 import { ChatWorkspace } from './ui/ChatWorkspace'
 import { inputClass } from './ui/common'
+import { ModelCacheManager } from './ui/ModelCacheManager'
 import { VisionWorkspace } from './ui/VisionWorkspace'
 
 const useHash = () =>
@@ -52,17 +53,19 @@ const formatMb = (bytes: number) => {
 
 function TelemetryBar() {
   const t = useTelemetry()
-  const percent = t.progress?.total ? Math.min(100, (t.progress.loaded / t.progress.total) * 100) : 0
+  const percent = t.progress?.total ? Math.min(100, (t.progress.loaded / t.progress.total) * 100) : null
+  const autoLabel = t.webGpu === 'available' ? 'Auto (WebGPU)' : t.webGpu === 'checking' ? 'Auto' : 'Auto (WASM)'
+  const webGpuUnavailable = t.webGpu === 'not-supported' || t.webGpu === 'no-adapter'
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-400">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-400 sm:w-auto">
       {t.progress ? (
-        <div className="w-60 max-w-full" role="status">
+        <div className="w-60 min-w-0 max-w-full" role="status">
           <div className="truncate">
             Descargando {t.progress.label} · {formatMb(t.progress.loaded)}
-            {t.progress.total ? ` / ${formatMb(t.progress.total)} MB (${percent.toFixed(0)}%)` : ' MB'}
+            {percent !== null ? ` / ${formatMb(t.progress.total)} MB (${percent.toFixed(0)}%)` : ' MB'}
           </div>
           <div className="mt-1 h-1.5 rounded-full bg-slate-800">
-            <div className="h-full rounded-full bg-cyan-400 transition-all" style={{ width: `${percent || 30}%` }} />
+            <div className="h-full rounded-full bg-cyan-400 transition-all" style={{ width: `${percent ?? 30}%` }} />
           </div>
         </div>
       ) : (
@@ -73,14 +76,29 @@ function TelemetryBar() {
         )
       )}
       <label className="flex min-w-0 flex-wrap items-center gap-1.5" title="Acelerador para los modelos locales">
-        {t.accelerator === 'wasm' || !hasWebGpu() ? <Cpu size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
+        {t.accelerator === 'wasm' || webGpuUnavailable ? <Cpu size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
         <span>Acelerador</span>
-        <select aria-label="Acelerador" className={`${inputClass} min-h-11 max-w-full sm:min-h-0`} value={t.accelerator} onChange={(e) => publish({ accelerator: e.target.value as Accelerator })}>
-          <option value="auto">Automático{hasWebGpu() ? ' (WebGPU)' : ' (CPU)'}</option>
-          <option value="webgpu" disabled={!hasWebGpu()}>GPU (WebGPU)</option>
+        <select aria-label="Acelerador" aria-describedby={webGpuUnavailable ? 'gpu-unavailable' : undefined} className={`${inputClass} min-h-11 max-w-full sm:min-h-0`} value={t.accelerator} onChange={(e) => publish({ accelerator: e.target.value as Accelerator, fallback: null })}>
+          <option value="auto">{autoLabel}</option>
+          <option value="webgpu" disabled={t.webGpu !== 'available'}>GPU (WebGPU)</option>
           <option value="wasm">CPU (WebAssembly)</option>
         </select>
+        {webGpuUnavailable && <span id="gpu-unavailable" className="sr-only">{t.webGpu === 'no-adapter' ? 'No se encontró un adaptador WebGPU.' : 'El navegador no admite WebGPU.'}</span>}
       </label>
+    </div>
+  )
+}
+
+function FallbackNotice() {
+  const { fallback, webGpu } = useTelemetry()
+  const reason = fallback?.reason === 'compile-failed' ? 'No se pudo iniciar WebGPU.'
+    : fallback?.reason === 'wasm-only' ? 'Este modelo requiere WASM.'
+    : webGpu === 'not-supported' ? 'El navegador no admite WebGPU.' : 'No se encontró un adaptador WebGPU.'
+  return (
+    <div role="status">
+      {fallback && <p className="mb-4 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-sm text-amber-100">
+        {fallback.model} se ejecuta en WASM (CPU). {reason}
+      </p>}
     </div>
   )
 }
@@ -121,6 +139,14 @@ export function App() {
   const activeArea = areaFilters.find((item) => item.id === area)!
   const hasQuery = !!query.trim()
 
+  useEffect(() => {
+    void probeWebGpu()
+    const desktop = matchMedia('(min-width: 64rem)')
+    const closeOnDesktop = () => { if (desktop.matches) menu.current?.close() }
+    desktop.addEventListener('change', closeOnDesktop)
+    return () => desktop.removeEventListener('change', closeOnDesktop)
+  }, [])
+
   function revealResults() {
     const heading = results.current
     if (!heading) return
@@ -129,6 +155,7 @@ export function App() {
   }
 
   useLayoutEffect(() => {
+    publish({ fallback: null, latencyMs: 0, lastModel: '', backend: '' })
     if (tool) {
       window.scrollTo({ top: 0, behavior: 'instant' })
       return
@@ -196,6 +223,16 @@ export function App() {
         id="area-menu"
         aria-labelledby="area-menu-title"
         onClose={() => { setMenuOpen(false); menuTrigger.current?.focus({ preventScroll: true }) }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return
+          const buttons = event.currentTarget.querySelectorAll('button')
+          const first = buttons[0]
+          const last = buttons[buttons.length - 1]
+          if (document.activeElement !== (event.shiftKey ? first : last)) return
+          event.preventDefault()
+          const next = event.shiftKey ? last : first
+          next.focus()
+        }}
         className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-auto bg-slate-950 p-4 text-slate-200"
       >
         <div className="mb-4 flex items-center justify-between">
@@ -220,6 +257,7 @@ export function App() {
               onChange={(e) => updateQuery(e.target.value)}
             />
           </div>
+          <ModelCacheManager />
         </header>
 
         <div className="p-4 lg:p-6">
@@ -231,6 +269,7 @@ export function App() {
               </div>
               <h1 className="mt-2 text-2xl font-bold text-slate-50">{tool.title}</h1>
               <p className="mb-4 text-sm text-slate-400">{tool.description}</p>
+              {tool.kind !== 'chat' && <FallbackNotice />}
               <ToolView key={tool.id} tool={tool} />
             </>
           ) : (

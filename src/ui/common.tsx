@@ -77,6 +77,8 @@ export const Field = ({ label, children }: { label: string; children: ReactNode 
 
 export const inputClass = 'rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 outline-none focus:border-cyan-400'
 
+export const fileLabelFocus = 'relative focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-cyan-400'
+
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export function download(name: string, content: string, type = 'text/plain') {
