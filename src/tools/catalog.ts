@@ -33,6 +33,7 @@ export type Tool = ToolKind & {
   area: AreaId
   title: string
   description: string
+  keywords?: string[]
 }
 
 export type AreaId = 'civil' | 'sst' | 'meca' | 'ambiente' | 'cocina' | 'legal' | 'lenguaje' | 'diaria'
@@ -52,10 +53,10 @@ const p = (label: string, en: string): PromptPreset => ({ label, en })
 const { person, bicycle, car, motorcycle, bus, truck } = CLASS
 const VEHICLES = [car, motorcycle, bus, truck, bicycle]
 
-const vision = (area: AreaId, id: string, title: string, description: string, sample: Sample, task: VisionTask): Tool =>
-  ({ area, id, title, description, kind: 'vision', sample, task })
+const vision = (area: AreaId, id: string, title: string, description: string, sample: Sample, task: VisionTask, keywords?: string[]): Tool =>
+  ({ area, id, title, description, kind: 'vision', sample, task, keywords })
 
-const chat = (area: AreaId, id: string, title: string, description: string, role: string, starters: string[], translator = false): Tool => ({
+const chat = (area: AreaId, id: string, title: string, description: string, role: string, starters: string[], translator = false, keywords?: string[]): Tool => ({
   area,
   id,
   title,
@@ -63,6 +64,7 @@ const chat = (area: AreaId, id: string, title: string, description: string, role
   kind: 'chat',
   translator,
   starters,
+  keywords,
   system: translator ? role : `${role} Responde en español, de forma clara y concreta. Si no estás seguro de un dato o norma, dilo.`,
 })
 
@@ -76,10 +78,10 @@ export const TOOLS: Tool[] = [
 
   vision('sst', 'zona', 'Monitor de zona restringida', 'Dibuja una zona y recibe alerta cuando entra una persona.', 'obra', { type: 'detect', classes: [person], zone: 'inside' }),
   vision('sst', 'aforo', 'Control de aforo', 'Cuenta personas en pantalla y alerta al superar la capacidad máxima.', 'gente', { type: 'detect', classes: [person], zone: 'capacity' }),
-  vision('sst', 'epp', 'Verificador de EPP', 'Localiza cascos, chalecos, guantes o gafas en la imagen.', 'obra', { type: 'prompt', prompts: [p('Casco', 'a hard hat'), p('Chaleco reflectivo', 'a high visibility safety vest'), p('Guantes', 'gloves'), p('Gafas', 'safety glasses'), p('Extintor', 'a fire extinguisher')] }),
+  vision('sst', 'epp', 'Detector de equipos de protección', 'Busca elementos de protección personal como cascos, chalecos, guantes o gafas en la imagen.', 'obra', { type: 'prompt', prompts: [p('Casco', 'a hard hat'), p('Chaleco reflectivo', 'a high visibility safety vest'), p('Guantes', 'gloves'), p('Gafas', 'safety glasses'), p('Extintor', 'a fire extinguisher')] }, ['EPP']),
   vision('sst', 'ergonomia', 'Evaluación ergonómica', 'Ángulos de tronco, cuello y rodillas para detectar posturas de riesgo.', 'obra', { type: 'pose', mode: 'ergonomia' }),
   vision('sst', 'caidas', 'Detector de caídas', 'Alerta cuando el cuerpo pasa a una posición horizontal.', 'gente', { type: 'pose', mode: 'caida' }),
-  chat('sst', 'checklist', 'Asistente SST y checklists', 'Genera listas de inspección, análisis de riesgo y charlas de 5 minutos.', 'Eres un especialista en seguridad y salud en el trabajo.', ['Haz un checklist para trabajo en alturas', 'Análisis de riesgo para soldadura', 'Charla de 5 minutos sobre uso de EPP']),
+  chat('sst', 'checklist', 'Asistente de seguridad y salud en el trabajo', 'Genera listas de inspección, análisis de riesgos y charlas de 5 minutos.', 'Eres un especialista en seguridad y salud en el trabajo.', ['Prepara una lista de verificación para trabajo en alturas', 'Análisis de riesgo para soldadura', 'Charla de 5 minutos sobre equipos de protección personal'], false, ['SST', 'checklist']),
 
   vision('meca', 'inspeccion', 'Inspección visual en vivo', 'Detección de 80 clases de objetos con la cámara, con latencia y FPS.', 'gente', { type: 'detect' }),
   vision('meca', 'piezas', 'Conteo de piezas', 'Marca una pieza (tornillo, tuerca, componente) y cuenta las iguales.', 'ladrillos', { type: 'exemplar', unit: 'piezas' }),
@@ -136,4 +138,16 @@ export const toolModels = (tool: Tool): ModelId[] => {
     plant: ['plant'], 'people-mask': ['selfie'], street: ['street'], pose: ['yolox', 'pose'], face: ['face'], ocr: ['ocr'],
   }
   return models[tool.task.type]
+}
+
+const normalizeText = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+export function searchTools(query: string) {
+  const tokens = normalizeText(query).trim().split(/\s+/u).filter(Boolean)
+  if (!tokens.length) return TOOLS
+  return TOOLS.filter((tool) => {
+    const area = AREAS.find((item) => item.id === tool.area)!.name
+    const text = normalizeText([tool.title, tool.description, area, ...(tool.keywords ?? [])].join(' '))
+    return tokens.every((token) => text.includes(token))
+  })
 }

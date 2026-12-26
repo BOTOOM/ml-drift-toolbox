@@ -9,7 +9,7 @@ import { clusterSpeakers, isNoiseTag, labelSpeakers, normalize, segmentsFromProb
 import { matchTemplate } from '../src/lib/template'
 import { countCrossings, speedKmh, Tracker } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
-import { TOOLS, AREAS } from '../src/tools/catalog'
+import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
 
 const box = (x: number, classId = 2) => ({ x, y: 0, w: 20, h: 20, score: 0.9, classId })
 
@@ -17,6 +17,18 @@ describe('catalog', () => {
   it('offers at least five tools in every area, with unique ids', () => {
     for (const area of AREAS) expect(TOOLS.filter((t) => t.area === area.id).length).toBeGreaterThanOrEqual(5)
     expect(new Set(TOOLS.map((t) => t.id)).size).toBe(TOOLS.length)
+  })
+
+  it('matches each word across titles, descriptions, area names and keywords', () => {
+    expect(searchTools(' CIVIL  TRAFÍCO ').map((tool) => tool.id)).toEqual(['trafico'])
+    expect(searchTools('pantalla aforo').map((tool) => tool.id)).toEqual(['aforo'])
+    expect(searchTools('epp guantes').map((tool) => tool.id)).toEqual(['epp'])
+    expect(searchTools('seguridad')).toEqual(TOOLS.filter((tool) => tool.area === 'sst'))
+  })
+
+  it('returns the whole catalog for whitespace and no tools when a word does not match', () => {
+    expect(searchTools(' \t ')).toEqual(TOOLS)
+    expect(searchTools('civil micrófono')).toEqual([])
   })
 })
 

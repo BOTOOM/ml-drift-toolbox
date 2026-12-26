@@ -110,7 +110,7 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
         </div>
 
         <Card title={clip?.name ?? 'Audio'}>
-          {clip ? <audio controls src={clip.url} className="w-full" /> : <p className="text-sm text-slate-500">Sube, graba o usa el ejemplo.</p>}
+          {clip ? <audio controls src={clip.url} className="w-full" /> : <p className="text-sm text-slate-400">{sample ? 'Sube un archivo, graba con el micrófono o usa el ejemplo.' : 'Sube un archivo o graba con el micrófono.'}</p>}
           {status && <p className="mt-3 text-sm text-cyan-200">{status}</p>}
           {error && <p className="mt-3 rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
         </Card>
