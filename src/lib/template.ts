@@ -10,6 +10,23 @@ export interface Match extends Box {
   score: number
 }
 
+function centeredTemplate(data: Float32Array) {
+  let sum = 0
+  for (const value of data) sum += value
+  const mean = sum / data.length
+  let norm = 0
+  const centered = data.map((value) => {
+    const delta = value - mean
+    norm += delta * delta
+    return delta
+  })
+  return { centered, norm }
+}
+
+export function hasTemplateDetail(template: Gray): boolean {
+  return centeredTemplate(template.data).norm > template.data.length
+}
+
 /**
  * Finds every occurrence of `template` in `image` with zero-mean normalised cross-correlation,
  * keeping matches that do not overlap.
@@ -18,13 +35,8 @@ export function matchTemplate(image: Gray, template: Gray, threshold: number, st
   const { width: tw, height: th } = template
   if (tw > image.width || th > image.height || tw < 2 || th < 2) return []
   const n = tw * th
-  let mean = 0
-  for (const v of template.data) mean += v
-  mean /= n
-  const centered = template.data.map((v) => v - mean)
-  let norm = 0
-  for (const v of centered) norm += v * v
-  if (norm === 0) return []
+  const { centered, norm } = centeredTemplate(template.data)
+  if (norm <= n) return []
 
   const stride = image.width + 1
   const sum = new Float64Array(stride * (image.height + 1))

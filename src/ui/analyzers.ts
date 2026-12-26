@@ -1,12 +1,12 @@
-import { loadClipSeg, CLIPSEG_SIZE } from '../engines/clipseg'
+import { loadClipSeg, CLIPSEG_SIZE, PROMPT_REQUIRED } from '../engines/clipseg'
 import { loadOcr } from '../engines/ocr'
 import { loadClassifier, loadDepth, loadDetector, loadFaceDetector, loadPlantIdentifier, loadPose, loadSelfieSegmenter, loadStreetSegmenter, type DepthMap, type Keypoint } from '../engines/vision'
-import { angle, extractAmounts, findPlates, findTotal, repCounter, wasteBin } from '../lib/analysis'
-import { pointInPolygon, type Detection, type Point } from '../lib/geometry'
+import { angle, extractAmounts, findPlates, findTotal, isValidCapacity, repCounter, wasteBin } from '../lib/analysis'
+import { placeLabel, pointInPolygon, type Box, type Detection, type Point } from '../lib/geometry'
 import { context, heat, makeCanvas, type Frame } from '../lib/image'
 import { CITYSCAPES, CLASS, COCO } from '../lib/labels'
 import { findRegions } from '../lib/regions'
-import { gray, matchTemplate } from '../lib/template'
+import { gray, hasTemplateDetail, matchTemplate } from '../lib/template'
 import { anchor, countCrossings, speedKmh, Tracker, type CrossEvent } from '../lib/tracker'
 import type { VisionTask } from '../tools/catalog'
 
@@ -41,19 +41,28 @@ export type Analyzer = (frame: Frame, output: CanvasRenderingContext2D, info: Fr
 
 const PALETTE = ['#22d3ee', '#a3e635', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185', '#34d399']
 
-export function drawBox(ctx: CanvasRenderingContext2D, box: { x: number; y: number; w: number; h: number }, label: string, color: string) {
+export function drawCanvasLabel(ctx: CanvasRenderingContext2D, label: string, preferred: Point, color: string, occupied?: Box[]) {
+  const unit = Math.min(Math.max(1, ctx.canvas.width / 640), ctx.canvas.height / 16)
+  ctx.font = `600 ${12 * unit}px system-ui`
+  ctx.textBaseline = 'middle'
+  const w = Math.min(ctx.canvas.width, Math.ceil(ctx.measureText(label).width + 8 * unit))
+  const h = Math.min(ctx.canvas.height, Math.ceil(16 * unit))
+  const rect = placeLabel(ctx.canvas, { ...preferred, w, h }, occupied ?? [])
+  if (!rect) return
+  occupied?.push(rect)
+  ctx.fillStyle = color
+  ctx.fillRect(rect.x, rect.y, w, h)
+  ctx.fillStyle = '#020617'
+  const padding = Math.min(4 * unit, w / 4)
+  ctx.fillText(label, rect.x + padding, rect.y + h / 2, w - padding * 2)
+}
+
+export function drawBox(ctx: CanvasRenderingContext2D, box: Box, label: string, color: string) {
   const unit = Math.max(1, ctx.canvas.width / 640)
   ctx.strokeStyle = color
   ctx.lineWidth = 2 * unit
   ctx.strokeRect(box.x, box.y, box.w, box.h)
-  if (!label) return
-  ctx.font = `600 ${12 * unit}px system-ui`
-  const width = ctx.measureText(label).width + 8 * unit
-  const top = Math.max(0, box.y - 16 * unit)
-  ctx.fillStyle = color
-  ctx.fillRect(box.x, top, width, 16 * unit)
-  ctx.fillStyle = '#020617'
-  ctx.fillText(label, box.x + 4 * unit, top + 12 * unit)
+  if (label) drawCanvasLabel(ctx, label, { x: box.x, y: box.y - 16 * unit }, color)
 }
 
 /** Paints a low-resolution per-pixel RGBA map over the whole output canvas. */
@@ -116,21 +125,25 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     const detect = await loadDetector()
     const tracker = new Tracker()
     let alerts = 0
-    let occupied = false
     session.analyze = async (frame, ctx, { time, settings, marks }) => {
+      if (task.zone === 'capacity' && !isValidCapacity(settings.capacity)) return { stats: [], items: [] }
       const found = (await detect(frame, settings.threshold)).filter((d) => !task.classes || task.classes.includes(d.classId))
       const tracks = video ? tracker.update(found, time) : null
       const shown: (Detection & { id?: number })[] = tracks ?? found
       const zone = rectPolygon(marks.zone)
       let inside = 0
-      for (const d of shown) {
-        const within = task.zone === 'inside' && pointInPolygon(anchor(d as never), zone)
+      const annotations = shown.map((d) => {
+        const within = task.zone === 'inside' && pointInPolygon(anchor(d), zone)
         if (within) inside++
         const track = tracks?.find((t) => t.id === d.id)
+        const previous = track?.history.at(-2)
+        if (within && previous && !pointInPolygon(previous.p, zone)) alerts++
         const speed = track && task.line ? speedKmh(track, settings.pixelsPerMeter) : null
         const label = `${COCO[d.classId]}${d.id ? ` #${d.id}` : ''}${speed !== null ? ` ${speed.toFixed(0)} km/h` : ''} ${(d.score * 100).toFixed(0)}%`
-        drawBox(ctx, d, label, within ? '#fb7185' : PALETTE[d.classId % PALETTE.length])
-      }
+        const color = within ? '#fb7185' : PALETTE[d.classId % PALETTE.length]
+        drawBox(ctx, d, '', color)
+        return { box: d, label, color }
+      })
       const stats: Result['stats'] = []
       let items = tally(shown.map((d) => COCO[d.classId])).map(([label, n]) => `${label}: ${n}`)
       if (task.line) {
@@ -154,21 +167,26 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
         ctx.setLineDash([10, 6])
         ctx.strokeRect(marks.zone[0].x, marks.zone[0].y, marks.zone[1].x - marks.zone[0].x, marks.zone[1].y - marks.zone[0].y)
         ctx.setLineDash([])
-        if (inside && !occupied) alerts++
-        occupied = inside > 0
-        stats.push({ label: 'personas en la zona', value: inside, alert: inside > 0 }, { label: 'alertas', value: alerts })
+        stats.push({ label: 'personas en la zona', value: inside, alert: inside > 0 })
+        if (video) stats.push({ label: 'entradas detectadas', value: alerts })
       }
       if (task.zone === 'capacity') {
         const over = shown.length > settings.capacity
         stats.push({ label: over ? `¡Aforo superado! (máx. ${settings.capacity})` : `personas (máx. ${settings.capacity})`, value: shown.length, alert: over })
       }
       if (!stats.length) stats.push({ label: 'objetos en pantalla', value: shown.length })
+      const labels: Box[] = []
+      const labelHeight = 16 * Math.max(1, ctx.canvas.width / 640)
+      for (const { box, label, color } of annotations) {
+        drawCanvasLabel(ctx, label, { x: box.x, y: box.y - labelHeight }, color, labels)
+      }
       return { stats, items }
     }
   } else if (task.type === 'prompt') {
     const segment = await loadClipSeg()
     session.analyze = async (frame, ctx, { settings }) => {
-      const prompt = settings.prompt.trim() || task.prompts[0].en
+      const prompt = settings.prompt.trim()
+      if (!prompt) return { stats: [], items: [PROMPT_REQUIRED] }
       const prob = await segment(frame, prompt)
       overlay(ctx, CLIPSEG_SIZE, CLIPSEG_SIZE, (i, px) => {
         if (prob[i] >= settings.threshold) px.set([34, 211, 238, 70 + 130 * prob[i]])
@@ -180,10 +198,10 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       const area = regions.reduce((s, r) => s + r.area, 0) / (CLIPSEG_SIZE * CLIPSEG_SIZE)
       return {
         stats: [
-          { label: `regiones "${prompt}"`, value: regions.length },
+          { label: 'regiones detectadas', value: regions.length },
           { label: 'de la imagen', value: `${(area * 100).toFixed(1)}%` },
         ],
-        items: regions.length ? [] : ['Sin coincidencias. Prueba bajar la sensibilidad o cambiar la descripción.'],
+        items: regions.length ? [] : ['Sin coincidencias. Prueba reducir la Confianza mínima o cambiar la descripción.'],
       }
     }
   } else if (task.type === 'exemplar') {
@@ -194,17 +212,17 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       const small = makeCanvas(frame.width * scale, frame.height * scale)
       context(small).drawImage(frame, 0, 0, small.width, small.height)
       const image = gray(context(small).getImageData(0, 0, small.width, small.height).data, small.width, small.height)
-      const box = {
-        x: Math.round(Math.min(a.x, b.x) * scale),
-        y: Math.round(Math.min(a.y, b.y) * scale),
-        w: Math.round(Math.abs(b.x - a.x) * scale),
-        h: Math.round(Math.abs(b.y - a.y) * scale),
-      }
+      const sx = small.width / frame.width
+      const sy = small.height / frame.height
+      const x = Math.round(a.x * sx)
+      const y = Math.round(a.y * sy)
+      const box = { x, y, w: Math.round(b.x * sx) - x, h: Math.round(b.y * sy) - y }
       if (box.w < 6 || box.h < 6) return { stats: [], items: ['El ejemplar es muy pequeño.'] }
       const template = gray(context(small).getImageData(box.x, box.y, box.w, box.h).data, box.w, box.h)
+      if (!hasTemplateDetail(template)) return { stats: [], items: ['El ejemplar tiene poco contraste. Amplía la selección para incluir bordes o textura.'] }
       const matches = matchTemplate(image, template, settings.threshold, box.w * box.h > 300 ? 2 : 1)
-      matches.forEach((m, i) => drawBox(ctx, { x: m.x / scale, y: m.y / scale, w: m.w / scale, h: m.h / scale }, `${i + 1}`, '#a3e635'))
-      return { stats: [{ label: task.unit, value: matches.length }], items: [] }
+      matches.forEach((m, i) => drawBox(ctx, { x: m.x / sx, y: m.y / sy, w: m.w / sx, h: m.h / sy }, `${i + 1}`, '#a3e635'))
+      return { stats: [{ label: 'coincidencias visuales estimadas', value: matches.length }], items: [`Posibles ${task.unit}; verifica las coincidencias antes de usar el conteo.`] }
     }
   } else if (task.type === 'depth') {
     const estimate = await loadDepth()
@@ -218,11 +236,14 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     const classify = task.type === 'plant' ? await loadPlantIdentifier() : await loadClassifier()
     session.analyze = async (frame) => {
       const top = await classify(frame)
+      const best = top[0]
+      if (!best) return { stats: [], items: ['No se obtuvieron predicciones visuales.'] }
       return {
-        stats: [{ label: top[0].label, value: `${(top[0].score * 100).toFixed(0)}%` }],
+        stats: [{ label: 'predicción visual más probable', value: best.label }],
         items: [
-          ...(task.type === 'classify' && task.guide === 'residuos' ? [`♻️ Contenedor sugerido: ${wasteBin(top[0].label)}`] : []),
-          ...top.map((t) => `${t.label} — ${(t.score * 100).toFixed(1)}%`),
+          'Predicciones aproximadas, ordenadas por puntuación del modelo; no son una identificación definitiva.',
+          ...(task.type === 'classify' && task.guide === 'residuos' ? [`Orientación según la predicción: ${wasteBin(best.label)}. Verifica el material y las normas locales; no es una recomendación oficial.`] : []),
+          ...top.map((t, i) => `${i + 1}. ${t.label} — ${(t.score * 100).toFixed(1)}%`),
         ],
       }
     }

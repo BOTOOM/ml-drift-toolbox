@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { angle, extractAmounts, findPlates, findTotal, isLooping, repCounter, wasteBin } from '../src/lib/analysis'
+import { angle, extractAmounts, findPlates, findTotal, isLooping, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, repCounter, wasteBin } from '../src/lib/analysis'
 import { ClipTokenizer, float16ToFloat32 } from '../src/lib/clipTokenizer'
 import { ctcDecode, textRegions } from '../src/lib/ctc'
 import { kaldiFbank, whisperMel } from '../src/lib/dsp'
-import { crossing, nms, pointInPolygon } from '../src/lib/geometry'
+import { clampPoint, crossing, iou, isSelfIntersecting, nms, placeLabel, pointInPolygon } from '../src/lib/geometry'
 import { CLASS } from '../src/lib/labels'
 import { findRegions } from '../src/lib/regions'
 import { clusterSpeakers, isNoiseTag, labelSpeakers, normalize, segmentsFromProbabilities } from '../src/lib/speech'
-import { matchTemplate } from '../src/lib/template'
+import { hasTemplateDetail, matchTemplate } from '../src/lib/template'
 import { countCrossings, speedKmh, Tracker } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
@@ -31,9 +31,38 @@ describe('catalog', () => {
     expect(searchTools(' \t ')).toEqual(TOOLS)
     expect(searchTools('civil micrófono')).toEqual([])
   })
+
+  it('uses the food photo for portion counting', () => {
+    expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: 'comida' })
+  })
 })
 
 describe('counting', () => {
+  it('clamps selections to the frame and rejects uniform or near-uniform exemplars', () => {
+    expect(clampPoint({ x: -5, y: 26 }, 20, 25)).toEqual({ x: 0, y: 25 })
+    expect(clampPoint({ x: 3, y: 4 }, 20, 25)).toEqual({ x: 3, y: 4 })
+    const template = (values: number[]) => ({ data: new Float32Array(values), width: 2, height: 2 })
+    const uniform = template([50, 50, 50, 50])
+    const edges = template([0, 50, 50, 0])
+    expect(hasTemplateDetail(uniform)).toBe(false)
+    expect(hasTemplateDetail(template([50, 50, 51, 51]))).toBe(false)
+    expect(hasTemplateDetail(template([]))).toBe(false)
+    expect(hasTemplateDetail(edges)).toBe(true)
+    expect(matchTemplate(edges, uniform, 0.6)).toEqual([])
+    expect(matchTemplate(edges, edges, 0.6)).toHaveLength(1)
+  })
+
+  it('fits canvas labels and avoids covered positions or omits labels that cannot fit', () => {
+    const canvas = { width: 100, height: 60 }
+    const size = { w: 35, h: 18 }
+    const first = { x: 65, y: 0, ...size }
+    expect(placeLabel(canvas, { x: 98, y: -8, ...size }, [])).toEqual(first)
+    const second = placeLabel(canvas, first, [first])
+    expect(second).toEqual({ x: 65, y: 18, ...size })
+    expect(iou(first, second!)).toBe(0)
+    expect(placeLabel(canvas, { x: 0, y: 0, w: 101, h: 10 }, [])).toBeNull()
+    expect(placeLabel(canvas, first, [{ x: 0, y: 0, w: 100, h: 60 }])).toBeNull()
+  })
   it('suppresses overlapping boxes of the same class only', () => {
     expect(nms([box(0), box(2), box(2, 3)], 0.5)).toHaveLength(2)
   })
@@ -186,6 +215,38 @@ describe('audio', () => {
 })
 
 describe('calculations', () => {
+  it('requires a positive integer capacity, a finite nonnegative price, and positive units per square meter', () => {
+    expect([1, 5, 0, -1, 1.5, NaN, Infinity].map(isValidCapacity)).toEqual([true, true, false, false, false, false, false])
+    expect([0, 2.5, -1, NaN, Infinity].map(isValidUnitPrice)).toEqual([true, true, false, false, false])
+    expect([1, 2.5, 0, -1, NaN, Infinity].map(isValidUnitsPerSquareMeter)).toEqual([true, true, false, false, false, false])
+  })
+
+  it('calibrates two distinct points with a finite positive length only', () => {
+    const start = { x: 0, y: 0 }
+    const points = [start, { x: 100, y: 0 }]
+    expect(measurementScale(points, 2)).toBe(50)
+    expect(measurementScale([], 2)).toBeNull()
+    expect(measurementScale([start, start], 2)).toBeNull()
+    for (const length of [0, -1, NaN, Infinity]) {
+      expect(isValidReferenceLength(length)).toBe(false)
+      expect(measurementScale(points, length)).toBeNull()
+    }
+  })
+
+  it('rejects crossing, overlapping and repeated polygon edges', () => {
+    const a = { x: 0, y: 0 }
+    const b = { x: 10, y: 0 }
+    const c = { x: 10, y: 10 }
+    const d = { x: 0, y: 10 }
+    expect(isSelfIntersecting([])).toBe(false)
+    expect(isSelfIntersecting([a, b, c, d])).toBe(false)
+    expect(isSelfIntersecting([a, { x: 5, y: 0 }, b, c, d])).toBe(false)
+    expect(isSelfIntersecting([a, c, b, d])).toBe(true)
+    expect(isSelfIntersecting([a, b, { x: 2, y: 0 }, d])).toBe(true)
+    expect(isSelfIntersecting([a, b, a, d])).toBe(true)
+    expect(isSelfIntersecting([a, b, b, d])).toBe(true)
+  })
+
   it('computes joint angles and repetitions', () => {
     expect(angle({ x: 1, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 1 })).toBeCloseTo(90)
     const count = repCounter()
@@ -199,6 +260,17 @@ describe('calculations', () => {
     expect(findPlates(['NIT 900.123.456-7', 'Placa entrega:ABC 123', 'XYZ-45D', 'Cemento 50kg'])).toEqual(['ABC 123', 'XYZ-45D'])
     expect(wasteBin('water bottle')).toMatch(/Reciclable/)
     expect(wasteBin('banana')).toMatch(/Orgánico/)
+  })
+
+  it('does not infer compostability from non-food labels or fragments of food words', () => {
+    for (const label of ['', 'plate', 'plate rack', 'sea cucumber', 'orange shirt', 'computer mouse', 'paintbrush']) {
+      expect(wasteBin(label)).not.toMatch(/Orgánico/)
+    }
+    expect(wasteBin('  Pizza ')).toMatch(/Orgánico/)
+    expect(wasteBin('meat loaf')).toMatch(/Orgánico/)
+    expect(wasteBin('computer mouse')).toMatch(/electrónico/)
+    expect(wasteBin('syringe')).toMatch(/Peligroso/)
+    expect(wasteBin('plate')).toMatch(/revisa manualmente/)
   })
 })
 

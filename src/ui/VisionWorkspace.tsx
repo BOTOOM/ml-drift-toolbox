@@ -1,12 +1,13 @@
 import { Camera, Download, ImagePlus, Pause, Play, ScanSearch, Sparkles, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { PROMPT_REQUIRED } from '../engines/clipseg'
 import { nextFrame } from '../engines/runtime'
-import { polygonArea } from '../lib/analysis'
-import { distance, type Point } from '../lib/geometry'
+import { isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, polygonArea } from '../lib/analysis'
+import { clampPoint, distance, isSelfIntersecting, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
 import { COCO } from '../lib/labels'
 import type { Sample, VisionTask } from '../tools/catalog'
-import { createSession, depthAt, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
+import { createSession, depthAt, drawCanvasLabel, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
 import { Button, Card, download, errorText, Field, inputClass, Stat } from './common'
 import { sampleUrl } from './samples'
 
@@ -20,6 +21,15 @@ type RunProgress = {
 }
 
 const DEFAULT_THRESHOLD: Partial<Record<VisionTask['type'], number>> = { detect: 0.35, pose: 0.4, face: 0.6, exemplar: 0.6, prompt: 0.4 }
+const EMPTY_SIZE = { width: 16, height: 9 }
+const capacityError = 'El aforo máximo debe ser un número entero de al menos 1.'
+const numberValue = (value: number) => Number.isNaN(value) ? '' : value
+
+const defaultMarks = (w: number, h: number): Marks => ({
+  line: [{ x: w * 0.03, y: h * 0.68 }, { x: w * 0.97, y: h * 0.68 }],
+  zone: [{ x: w * 0.25, y: h * 0.35 }, { x: w * 0.75, y: h * 0.98 }],
+  exemplar: null,
+})
 
 const sampleSource = async (sample: Sample): Promise<Source> => ({
   kind: sample === 'trafico' ? 'video' : 'image',
@@ -28,6 +38,9 @@ const sampleSource = async (sample: Sample): Promise<Source> => ({
 
 export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sample }) {
   const [source, setSource] = useState<Source | null>(null)
+  const sourceRef = useRef<Source | null>(null)
+  const [ready, setReady] = useState(false)
+  const readyRef = useRef(false)
   const [settings, setSettings] = useState<Settings>({
     threshold: DEFAULT_THRESHOLD[task.type] ?? 0.4,
     capacity: 5,
@@ -39,21 +52,20 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
-  const [ready, setReady] = useState(false)
   const [progress, setProgress] = useState<RunProgress | null>(null)
   const [videoDuration, setVideoDuration] = useState<number | null>(null)
   const [videoTime, setVideoTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [userScale, setUserScale] = useState(false)
   const [fps, setFps] = useState(8)
-  const [size, setSize] = useState({ width: 16, height: 9 })
+  const [size, setSize] = useState(EMPTY_SIZE)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const frameRef = useRef<HTMLCanvasElement>(null!)
   if (!frameRef.current) frameRef.current = makeCanvas(16, 9)
   const sessionRef = useRef<Session | null>(null)
   const reportedEventsRef = useRef(0)
-  const marksRef = useRef<Marks>({ line: [{ x: 0, y: 0 }, { x: 0, y: 0 }], zone: [{ x: 0, y: 0 }, { x: 0, y: 0 }], exemplar: null })
+  const marksRef = useRef(defaultMarks(0, 0))
   const settingsRef = useRef(settings)
   const runRef = useRef<AbortController | null>(null)
   const previewRef = useRef(true)
@@ -83,41 +95,40 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     canvas.height = frameRef.current.height
     const ctx = context(canvas)
     ctx.drawImage(frameRef.current, 0, 0)
-    if (countLine) drawCountingLine(ctx, marksRef.current.line)
+    if (countLine && readyRef.current) drawCountingLine(ctx, marksRef.current.line)
   }, [countLine])
 
   const grab = useCallback((media: HTMLImageElement | HTMLVideoElement) => {
     const width = 'videoWidth' in media ? media.videoWidth : media.naturalWidth
     const height = 'videoHeight' in media ? media.videoHeight : media.naturalHeight
-    if (!width || !height) return
+    if (!width || !height) return false
     const scale = Math.min(1, 1280 / Math.max(width, height))
     const frame = frameRef.current
-    if (frame.width !== Math.round(width * scale) || frame.height !== Math.round(height * scale)) {
-      frame.width = Math.round(width * scale)
-      frame.height = Math.round(height * scale)
-      const { width: w, height: h } = frame
-      marksRef.current = {
-        line: [{ x: w * 0.03, y: h * 0.68 }, { x: w * 0.97, y: h * 0.68 }],
-        zone: [{ x: w * 0.25, y: h * 0.35 }, { x: w * 0.75, y: h * 0.98 }],
-        exemplar: null,
-      }
+    const w = Math.max(1, Math.round(width * scale))
+    const h = Math.max(1, Math.round(height * scale))
+    if (!readyRef.current || frame.width !== w || frame.height !== h) {
+      frame.width = w
+      frame.height = h
+      marksRef.current = defaultMarks(w, h)
       setSize({ width: w, height: h })
     }
     context(frame).drawImage(media, 0, 0, frame.width, frame.height)
+    return true
   }, [])
 
-  const open = useCallback((next: Source) => {
+  const clearFrame = useCallback(() => {
     stop()
+    readyRef.current = false
     setReady(false)
     previewRef.current = true
     sessionRef.current = null
     reportedEventsRef.current = 0
-    frameRef.current.width = 1
+    frameRef.current.width = EMPTY_SIZE.width
+    frameRef.current.height = EMPTY_SIZE.height
+    setSize(EMPTY_SIZE)
+    marksRef.current = defaultMarks(0, 0)
     dragRef.current = null
-    const canvas = canvasRef.current
-    if (canvas) context(canvas).clearRect(0, 0, canvas.width, canvas.height)
     setResult(null)
-    setError('')
     setProgress(null)
     setVideoDuration(null)
     setVideoTime(0)
@@ -125,8 +136,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setPoints([])
     setReference([])
     setMode('reference')
+    show()
+  }, [show, stop])
+
+  const open = useCallback((next: Source) => {
+    clearFrame()
+    setError('')
+    sourceRef.current = next
     setSource(next)
-  }, [stop])
+  }, [clearFrame])
 
   useEffect(() => {
     let alive = true
@@ -140,16 +158,27 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
 
   useEffect(() => {
     if (!source) return
+    let active = true
+    const current = () => active && sourceRef.current === source
+    const loaded = (media: HTMLImageElement | HTMLVideoElement) => {
+      if (!current() || !grab(media)) return false
+      readyRef.current = true
+      setReady(true)
+      show()
+      return true
+    }
+    const failed = (message: string) => {
+      if (!current()) return
+      clearFrame()
+      setError(message)
+    }
     if (source.kind === 'image') {
       const image = new Image()
-      image.onload = () => {
-        grab(image)
-        show()
-        setReady(true)
-      }
-      image.onerror = () => setError('No se pudo abrir la imagen.')
+      image.onload = () => loaded(image)
+      image.onerror = () => failed('No se pudo abrir la imagen. Prueba con otro archivo.')
       image.src = source.url
       return () => {
+        active = false
         image.onload = image.onerror = null
         if (source.url.startsWith('blob:')) URL.revokeObjectURL(source.url)
       }
@@ -158,21 +187,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     const listeners = new AbortController()
     const { signal } = listeners
     const renderPreview = () => {
-      if (!previewRef.current || runRef.current || video.readyState < 2) return
-      grab(video)
-      show()
-      if (source.kind === 'video') setVideoTime(video.currentTime)
-      else setReady(true)
+      if (!previewRef.current || runRef.current || video.readyState < 2 || video.error) return
+      if (loaded(video) && source.kind === 'video') setVideoTime(video.currentTime)
     }
     const updateDuration = () => {
-      setVideoDuration(source.kind === 'video' && video.readyState >= 1 && validDuration(video.duration) ? video.duration : null)
+      setVideoDuration(source.kind === 'video' && !video.error && video.readyState >= 1 && validDuration(video.duration) ? video.duration : null)
     }
     const mediaError = () => {
-      stop()
-      setReady(false)
-      setVideoDuration(null)
-      setPlaying(false)
-      setError(videoError(video).message)
+      failed(videoError(video).message)
     }
     video.addEventListener('loadedmetadata', updateDuration, { signal })
     video.addEventListener('durationchange', updateDuration, { signal })
@@ -194,12 +216,13 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     if (source.kind === 'camera') {
       video.srcObject = source.stream
       void video.play().catch((e) => {
-        if (!signal.aborted) setError(`No se pudo reproducir la cámara: ${errorText(e)}`)
+        if (!signal.aborted) failed(`No se pudo reproducir la cámara: ${errorText(e)}`)
       })
     } else {
       video.src = source.url
     }
     return () => {
+      active = false
       listeners.abort()
       if (preview !== undefined) video.cancelVideoFrameCallback(preview)
       video.pause()
@@ -212,7 +235,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
         if (source.url.startsWith('blob:')) URL.revokeObjectURL(source.url)
       }
     }
-  }, [source, grab, show, stop])
+  }, [source, clearFrame, grab, show])
 
   async function analyzeFrame(session: Session, signal: AbortSignal, time: number, runSettings: Settings) {
     const frame = makeCanvas(frameRef.current.width, frameRef.current.height)
@@ -235,10 +258,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   }
 
   async function run() {
-    if (!source || runRef.current) return
+    if (!source || !readyRef.current || runRef.current || task.type === 'measure') return
+    if (task.type === 'prompt' && !settingsRef.current.prompt.trim()) return
+    if (task.type === 'detect' && task.zone === 'capacity' && !isValidCapacity(settingsRef.current.capacity)) return
     const video = videoRef.current!
     const duration = source.kind === 'video' ? videoDuration : null
-    if (source.kind === 'video' ? duration === null || video.readyState < 1 || video.error : !ready) return
+    if (source.kind === 'video' && (duration === null || video.error)) return
     const controller = new AbortController()
     const { signal } = controller
     runRef.current = controller
@@ -336,19 +361,21 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   }
 
   function snapshot() {
+    if (!readyRef.current) return
     const url = frameRef.current.toDataURL('image/jpeg', 0.92)
     open({ kind: 'image', url })
   }
 
   const toImage = (e: PointerEvent<HTMLCanvasElement>): Point => {
     const r = e.currentTarget.getBoundingClientRect()
-    return { x: ((e.clientX - r.left) / r.width) * e.currentTarget.width, y: ((e.clientY - r.top) / r.height) * e.currentTarget.height }
+    const { width, height } = e.currentTarget
+    return clampPoint({ x: ((e.clientX - r.left) / r.width) * width, y: ((e.clientY - r.top) / r.height) * height }, width, height)
   }
 
   const needsDrag = task.type === 'exemplar' || (task.type === 'detect' && (task.line || task.zone === 'inside'))
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
-    if (countLine && (runRef.current || frameRef.current.width <= 1)) return
+    if (!readyRef.current || (countLine && runRef.current)) return
     const p = toImage(e)
     if (needsDrag) {
       dragRef.current = p
@@ -359,22 +386,20 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     } else if (task.type === 'depth' && sessionRef.current?.depth) {
       const value = depthAt(sessionRef.current.depth, p.x / e.currentTarget.width, p.y / e.currentTarget.height)
       const ctx = context(e.currentTarget)
-      const unit = e.currentTarget.width / 640
-      ctx.font = `700 ${14 * unit}px system-ui`
+      const unit = Math.max(1, e.currentTarget.width / 640)
       ctx.fillStyle = '#fff'
-      ctx.fillText(`● cercanía ${(value * 100).toFixed(0)}%`, p.x - 5 * unit, p.y + 5 * unit)
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, 2 * unit, 0, 2 * Math.PI)
+      ctx.fill()
+      drawCanvasLabel(ctx, `Cercanía ${(value * 100).toFixed(0)}%`, { x: p.x + 4 * unit, y: p.y + 4 * unit }, '#fff')
     }
   }
 
   function onPointerUp(e: PointerEvent<HTMLCanvasElement>) {
     const start = dragRef.current
     dragRef.current = null
-    if (!start || (countLine && runRef.current)) return
-    const p = toImage(e)
-    const end = {
-      x: Math.max(0, Math.min(p.x, e.currentTarget.width)),
-      y: Math.max(0, Math.min(p.y, e.currentTarget.height)),
-    }
+    if (!start || !readyRef.current || (countLine && runRef.current)) return
+    const end = toImage(e)
     if (distance(start, end) < 8) return
     if (countLine) {
       marksRef.current.line = [start, end]
@@ -397,10 +422,38 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     if (!running) void run()
   }
 
-  const scale = reference.length === 2 ? distance(reference[0], reference[1]) / referenceMeters : 0
+  function changePrompt(prompt: string) {
+    if (prompt === settings.prompt) return
+    stop()
+    sessionRef.current = null
+    setResult(null)
+    if (readyRef.current) {
+      setError('')
+      show()
+    }
+    setSettings({ ...settings, prompt })
+  }
+
+  function changeCapacity(capacity: number) {
+    if (!isValidCapacity(capacity)) {
+      stop()
+      setResult(null)
+      if (readyRef.current) show()
+    }
+    setSettings({ ...settings, capacity })
+  }
+
+  const scale = measurementScale(reference, referenceMeters)
+  const invalidLength = !isValidReferenceLength(referenceMeters)
+  const invalidReference = !invalidLength && reference.length === 2 && scale === null
+  const invalidPolygon = mode === 'area' && isSelfIntersecting(points)
+  const invalidPrice = !isValidUnitPrice(unitPrice)
+  const invalidPerSquareMeter = !isValidUnitsPerSquareMeter(perSquareMeter)
+  const invalidPrompt = task.type === 'prompt' && !settings.prompt.trim()
+  const invalidCapacity = task.type === 'detect' && task.zone === 'capacity' && !isValidCapacity(settings.capacity)
 
   useEffect(() => {
-    if (task.type !== 'measure' || !reference.length) return
+    if (task.type !== 'measure' || !ready) return
     show()
     const ctx = context(canvasRef.current!)
     const unit = Math.max(1, ctx.canvas.width / 640)
@@ -415,11 +468,11 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     }
     path(reference, '#fbbf24', false)
     path(points, '#22d3ee', mode === 'area' && points.length > 2)
-  }, [reference, points, mode, task.type, show])
+  }, [reference, points, mode, task.type, ready, show])
 
   const count = result?.stats[0]?.value
-  const canAnalyze = source?.kind === 'video' ? videoDuration !== null : ready
-  const canPlay = videoDuration !== null && !running
+  const canAnalyze = ready && (source?.kind !== 'video' || videoDuration !== null) && !invalidPrompt && !invalidCapacity
+  const canPlay = ready && videoDuration !== null && !running
   const videoProgress = progress && progress.duration !== null ? { ...progress, duration: progress.duration } : null
   const percent = videoProgress ? Math.floor(videoProgress.time / videoProgress.duration * 100) : 0
 
@@ -461,7 +514,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             <Camera size={16} /> Cámara en vivo
           </Button>
           {source?.kind === 'camera' && <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>}
-          <div className="ml-auto flex gap-2">
+          {task.type !== 'measure' && <div className="ml-auto flex gap-2">
             {running ? (
               <Button variant="primary" onClick={stop}>
                 {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener
@@ -471,7 +524,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 {source?.kind === 'image' ? <ScanSearch size={16} /> : <Play size={16} />} Analizar
               </Button>
             )}
-          </div>
+          </div>}
         </div>
         <div className="relative flex justify-center overflow-hidden rounded-2xl border border-slate-800 bg-black/60">
           <video
@@ -483,8 +536,6 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           />
           <canvas
             ref={canvasRef}
-            width={16}
-            height={9}
             onPointerDown={onPointerDown}
             onPointerUp={onPointerUp}
             onPointerCancel={() => { dragRef.current = null }}
@@ -533,13 +584,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           <Card title="¿Qué quieres encontrar?">
             <div className="mb-3 flex flex-wrap gap-2">
               {task.prompts.map((p) => (
-                <Button key={p.en} variant={settings.prompt === p.en ? 'active' : 'ghost'} onClick={() => setSettings({ ...settings, prompt: p.en })}>
+                <Button key={p.en} variant={settings.prompt === p.en ? 'active' : 'ghost'} onClick={() => changePrompt(p.en)}>
                   {p.label}
                 </Button>
               ))}
             </div>
-            <input className={`${inputClass} w-full`} value={settings.prompt} onChange={(e) => setSettings({ ...settings, prompt: e.target.value })} placeholder="Descripción en inglés, p. ej. a red cup" />
+            <input className={`${inputClass} w-full`} value={settings.prompt} onChange={(e) => changePrompt(e.target.value)} placeholder="Descripción en inglés, p. ej. a red cup" aria-invalid={invalidPrompt} />
+            {invalidPrompt && <p role="alert" className="mt-2 text-xs text-rose-200">{PROMPT_REQUIRED}</p>}
             <p className="mt-2 text-xs text-slate-500">El modelo (CLIPSeg) entiende descripciones en inglés.</p>
+            {task.ppe && <p className="mt-2 text-xs text-slate-400">Las regiones son coincidencias visuales orientativas; no cuentan equipos ni certifican el cumplimiento de seguridad.</p>}
           </Card>
         )}
 
@@ -554,12 +607,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 ))}
               </div>
               <Field label="Largo real de la referencia (m)">
-                <input type="number" step="0.01" min="0.001" className={`${inputClass} w-24`} value={referenceMeters} onChange={(e) => setReferenceMeters(Number(e.target.value))} />
+                <input type="number" step="0.01" min="0.001" className={`${inputClass} w-24`} value={numberValue(referenceMeters)} onChange={(e) => setReferenceMeters(e.target.valueAsNumber)} aria-invalid={invalidLength} />
               </Field>
+              {invalidLength && <p role="alert" className="text-xs text-rose-200">El largo de referencia debe ser mayor que cero.</p>}
+              {invalidReference && <p role="alert" className="text-xs text-rose-200">Marca dos puntos distintos para calibrar la referencia.</p>}
+              {invalidPolygon && <p role="alert" className="text-xs text-rose-200">Traza el contorno en orden, sin cruzar los lados.</p>}
               <p className="text-xs text-slate-500">Marca 2 puntos sobre algo de tamaño conocido (un ladrillo mide ~0,24 m) y luego mide en el mismo plano.</p>
               <div className="grid grid-cols-2 gap-2">
                 <Stat label="distancia" value={scale && mode === 'distance' && points.length === 2 ? `${(distance(points[0], points[1]) / scale).toFixed(2)} m` : '—'} />
-                <Stat label="área" value={scale && mode === 'area' && points.length > 2 ? `${(polygonArea(points) / scale ** 2).toFixed(2)} m²` : '—'} />
+                <Stat label="área" value={scale && mode === 'area' && points.length > 2 && !invalidPolygon ? `${(polygonArea(points) / scale ** 2).toFixed(2)} m²` : '—'} />
               </div>
             </div>
           </Card>
@@ -586,17 +642,19 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           <Card title="Cálculo rápido">
             <div className="space-y-2">
               <Field label="Precio por unidad">
-                <input type="number" className={`${inputClass} w-28`} value={unitPrice} onChange={(e) => setUnitPrice(Number(e.target.value))} />
+                <input type="number" min="0" step="any" className={`${inputClass} w-28`} value={numberValue(unitPrice)} onChange={(e) => setUnitPrice(e.target.valueAsNumber)} aria-invalid={invalidPrice} />
               </Field>
+              {invalidPrice && <p role="alert" className="text-xs text-rose-200">El precio por unidad debe ser cero o mayor.</p>}
               {task.unit === 'ladrillos' && (
                 <Field label="Unidades por m²">
-                  <input type="number" className={`${inputClass} w-28`} value={perSquareMeter} onChange={(e) => setPerSquareMeter(Number(e.target.value))} />
+                  <input type="number" min="0" step="any" className={`${inputClass} w-28`} value={numberValue(perSquareMeter)} onChange={(e) => setPerSquareMeter(e.target.valueAsNumber)} aria-invalid={invalidPerSquareMeter} />
                 </Field>
               )}
+              {task.unit === 'ladrillos' && invalidPerSquareMeter && <p role="alert" className="text-xs text-rose-200">Las unidades por m² deben ser mayores que cero.</p>}
               {typeof count === 'number' && (
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  <Stat label="costo estimado" value={(count * unitPrice).toLocaleString('es')} />
-                  {task.unit === 'ladrillos' && <Stat label="m² equivalentes" value={perSquareMeter > 0 ? (count / perSquareMeter).toFixed(2) : '—'} />}
+                  <Stat label="costo estimado" value={invalidPrice ? '—' : (count * unitPrice || 0).toLocaleString('es')} />
+                  {task.unit === 'ladrillos' && <Stat label="m² equivalentes" value={!invalidPerSquareMeter ? (count / perSquareMeter).toFixed(2) : '—'} />}
                 </div>
               )}
             </div>
@@ -612,9 +670,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 </Field>
               )}
               {task.type === 'detect' && task.zone === 'capacity' && (
-                <Field label="Aforo máximo">
-                  <input type="number" min="1" className={`${inputClass} w-24`} value={settings.capacity} onChange={(e) => setSettings({ ...settings, capacity: Number(e.target.value) })} />
-                </Field>
+                <>
+                  <Field label="Aforo máximo">
+                    <input type="number" min="1" className={`${inputClass} w-24`} value={numberValue(settings.capacity)} onChange={(e) => changeCapacity(e.target.valueAsNumber)} aria-invalid={invalidCapacity} />
+                  </Field>
+                  {invalidCapacity && <p role="alert" className="text-xs text-rose-200">{capacityError}</p>}
+                </>
               )}
               {countLine && (
                 <>

@@ -1,4 +1,4 @@
-import type { Point } from './geometry'
+import { distance, type Point } from './geometry'
 
 /** Interior angle at b, in degrees. */
 export function angle(a: Point, b: Point, c: Point): number {
@@ -10,6 +10,16 @@ export function polygonArea(points: Point[]): number {
   return Math.abs(points.reduce((sum, p, i) => sum + p.x * points[(i + 1) % points.length].y - points[(i + 1) % points.length].x * p.y, 0)) / 2
 }
 
+export const isValidCapacity = (value: number) => Number.isInteger(value) && value >= 1
+export const isValidUnitPrice = (value: number) => Number.isFinite(value) && value >= 0
+export const isValidUnitsPerSquareMeter = (value: number) => Number.isFinite(value) && value > 0
+export const isValidReferenceLength = (value: number) => Number.isFinite(value) && value > 0
+
+export function measurementScale(reference: Point[], meters: number): number | null {
+  if (reference.length !== 2 || !isValidReferenceLength(meters)) return null
+  const scale = distance(reference[0], reference[1]) / meters
+  return Number.isFinite(scale) && scale > 0 ? scale : null
+}
 /** Counts a repetition each time the joint angle goes below `down` and back above `up`. */
 export function repCounter(down = 100, up = 160) {
   let low = false
@@ -64,12 +74,12 @@ export function isLooping(text: string, times = 4, minChunk = 12, maxChunk = 200
 }
 
 const BINS: [RegExp, string][] = [
-  [/bottle|can\b|carton|packet|plastic|cup|wrapper|bag|box|envelope|paper|newspaper|book|jar|glass/i, 'Reciclable (papel, vidrio, plástico o metal limpios)'],
-  [/banana|orange|apple|lemon|pineapple|strawberry|fig|mushroom|broccoli|cucumber|pepper|cabbage|cauliflower|zucchini|squash|corn|bread|pizza|burrito|food|meat|plate|soup|salad|guacamole|potpie/i, 'Orgánico (compostable)'],
-  [/computer|phone|mouse|keyboard|screen|monitor|television|remote|radio|ipod|battery|modem|printer/i, 'Residuo electrónico (punto de recolección)'],
-  [/syringe|pill|lighter|paint|oil|spray|chemical/i, 'Peligroso (entrega especial)'],
+  [/\b(?:syringe|pill|lighter|paint|oil|spray|chemical)\b/i, 'Peligroso (entrega especial)'],
+  [/\b(?:computer|phone|mouse|keyboard|screen|monitor|television|remote|radio|ipod|battery|modem|printer)\b/i, 'Residuo electrónico (punto de recolección)'],
+  [/\b(?:bottle|can|carton|packet|plastic|wrapper|bag|box|envelope|paper|newspaper|book|jar|glass)\b/i, 'Reciclable (papel, vidrio, plástico o metal limpios)'],
+  [/^(?:banana|orange|(?:granny smith|apple)|lemon|pineapple|strawberry|fig|mushroom|broccoli|cucumber|(?:bell )?pepper|(?:head )?cabbage|cauliflower|zucchini|(?:acorn |butternut |spaghetti )?squash|corn|bread|pizza|burrito|meat loaf|(?:consomme|soup)|salad|guacamole|potpie)$/i, 'Orgánico (compostable)'],
 ]
 
 export function wasteBin(label: string): string {
-  return BINS.find(([pattern]) => pattern.test(label))?.[1] ?? 'No reciclable / revisar manualmente'
+  return BINS.find(([pattern]) => pattern.test(label.trim()))?.[1] ?? 'Sin sugerencia; revisa manualmente'
 }

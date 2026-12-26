@@ -3,6 +3,7 @@ import { full, IMAGENET, resizeToTensor, type Frame } from '../lib/image'
 import { fetchBytes, fetchText, Net, once } from './runtime'
 
 export const CLIPSEG_SIZE = 352
+export const PROMPT_REQUIRED = 'Escribe una descripción en inglés o elige una opción.'
 const DIM = 512
 
 /** Text-prompted segmentation: returns a 352×352 probability map for one English prompt. */
@@ -34,9 +35,11 @@ export async function loadClipSeg() {
   }
 
   return async (frame: Frame, prompt: string): Promise<Float32Array> => {
+    const textPrompt = prompt.trim()
+    if (!textPrompt) throw new Error(PROMPT_REQUIRED)
     const data = resizeToTensor(frame, full(frame), CLIPSEG_SIZE, CLIPSEG_SIZE, { layout: 'nchw', ...IMAGENET })
     const features = await vision.run([{ data, shape: [1, 3, CLIPSEG_SIZE, CLIPSEG_SIZE] }])
-    const cond = await condition(prompt)
+    const cond = await condition(textPrompt)
     const [logits] = await decoder.run([
       ...features.map((f) => ({ data: f, shape: [1, 485, 768] })),
       { data: cond, shape: [1, DIM] },

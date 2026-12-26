@@ -53,13 +53,14 @@ export async function fetchAsset(url: string, label: string): Promise<Uint8Array
   const hit = await cache?.match(url)
   if (hit) return new Uint8Array(await hit.arrayBuffer())
 
-  const response = await fetch(url)
-  if (!response.ok || !response.body) throw new Error(`No se pudo descargar ${label} (HTTP ${response.status})`)
-  const total = Number(response.headers.get('content-length')) || 0
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let loaded = 0
+  let response: Response | undefined
   try {
+    response = await fetch(url)
+    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
+    const total = Number(response.headers.get('content-length')) || 0
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let loaded = 0
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
@@ -67,17 +68,20 @@ export async function fetchAsset(url: string, label: string): Promise<Uint8Array
       loaded += value.length
       publish({ progress: { label, loaded, total } })
     }
+    const bytes = new Uint8Array(loaded)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.length
+    }
+    await cache?.put(url, new Response(bytes)).catch(() => {})
+    return bytes
+  } catch (cause) {
+    const status = response && !response.ok ? ` (HTTP ${response.status})` : ''
+    throw new Error(`No se pudo completar la descarga del modelo ${label}${status}. Comprueba la conexión y vuelve a intentarlo.`, { cause })
   } finally {
     publish({ progress: null })
   }
-  const bytes = new Uint8Array(loaded)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.length
-  }
-  await cache?.put(url, new Response(bytes)).catch(() => {})
-  return bytes
 }
 
 export const fetchText = async (id: ModelId, key: string) => {

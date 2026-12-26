@@ -11,7 +11,7 @@ export interface PromptPreset {
 
 export type VisionTask =
   | { type: 'detect'; classes?: number[]; line?: boolean; zone?: 'inside' | 'capacity' }
-  | { type: 'prompt'; prompts: PromptPreset[] }
+  | { type: 'prompt'; prompts: PromptPreset[]; ppe?: boolean }
   | { type: 'exemplar'; unit: string }
   | { type: 'measure' }
   | { type: 'depth' }
@@ -78,7 +78,7 @@ export const TOOLS: Tool[] = [
 
   vision('sst', 'zona', 'Monitor de zona restringida', 'Dibuja una zona y recibe alerta cuando entra una persona.', 'obra', { type: 'detect', classes: [person], zone: 'inside' }),
   vision('sst', 'aforo', 'Control de aforo', 'Cuenta personas en pantalla y alerta al superar la capacidad máxima.', 'gente', { type: 'detect', classes: [person], zone: 'capacity' }),
-  vision('sst', 'epp', 'Detector de equipos de protección', 'Busca elementos de protección personal como cascos, chalecos, guantes o gafas en la imagen.', 'obra', { type: 'prompt', prompts: [p('Casco', 'a hard hat'), p('Chaleco reflectivo', 'a high visibility safety vest'), p('Guantes', 'gloves'), p('Gafas', 'safety glasses'), p('Extintor', 'a fire extinguisher')] }, ['EPP']),
+  vision('sst', 'epp', 'Detector de equipos de protección', 'Resalta posibles coincidencias visuales de cascos, chalecos, guantes o gafas; no verifica el cumplimiento de seguridad.', 'obra', { type: 'prompt', ppe: true, prompts: [p('Casco', 'a hard hat'), p('Chaleco reflectivo', 'a high visibility safety vest'), p('Guantes', 'gloves'), p('Gafas', 'safety glasses'), p('Extintor', 'a fire extinguisher')] }, ['EPP']),
   vision('sst', 'ergonomia', 'Evaluación ergonómica', 'Ángulos de tronco, cuello y rodillas para detectar posturas de riesgo.', 'obra', { type: 'pose', mode: 'ergonomia' }),
   vision('sst', 'caidas', 'Detector de caídas', 'Alerta cuando el cuerpo pasa a una posición horizontal.', 'gente', { type: 'pose', mode: 'caida' }),
   chat('sst', 'checklist', 'Asistente de seguridad y salud en el trabajo', 'Genera listas de inspección, análisis de riesgos y charlas de 5 minutos.', 'Eres un especialista en seguridad y salud en el trabajo.', ['Prepara una lista de verificación para trabajo en alturas', 'Análisis de riesgo para soldadura', 'Charla de 5 minutos sobre equipos de protección personal'], false, ['SST', 'checklist']),
@@ -98,7 +98,7 @@ export const TOOLS: Tool[] = [
   chat('ambiente', 'impacto', 'Asistente de impacto ambiental', 'Matrices de impacto, planes de manejo y normativa.', 'Eres un ingeniero ambiental.', ['Matriz de impacto para una obra vial', 'Plan de manejo de residuos de construcción', 'Cómo medir la huella de carbono de una oficina']),
 
   vision('cocina', 'ingredientes', 'Identificador de platos e ingredientes', 'Reconoce alimentos a partir de una foto.', 'comida', { type: 'classify', guide: 'cocina' }),
-  vision('cocina', 'conteo-ingredientes', 'Contador de porciones', 'Marca una empanada, galleta o fruta y cuenta cuántas hay.', 'ladrillos', { type: 'exemplar', unit: 'porciones' }),
+  vision('cocina', 'conteo-ingredientes', 'Contador de porciones', 'Marca una empanada, galleta o fruta y cuenta cuántas hay.', 'comida', { type: 'exemplar', unit: 'porciones' }),
   vision('cocina', 'emplatado', 'Localizador de ingredientes', 'Pregunta dónde está cada ingrediente en la mesa.', 'comida', { type: 'prompt', prompts: [p('Arroz', 'rice'), p('Verduras', 'vegetables'), p('Carne', 'meat'), p('Salsa', 'sauce'), p('Plato', 'a plate')] }),
   chat('cocina', 'chef', 'Chef local y sustituciones', 'Recetas, reemplazos de ingredientes y escalado de porciones.', 'Eres un chef profesional.', ['Receta con arroz, huevo y tomate', '¿Con qué sustituyo la mantequilla en una torta?', 'Escala una receta de 4 a 25 porciones']),
   { area: 'cocina', id: 'notas-cocina', title: 'Notas de cocina por voz', description: 'Dicta recetas o pedidos con las manos ocupadas.', kind: 'audio', task: 'transcribe' },
