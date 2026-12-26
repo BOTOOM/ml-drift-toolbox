@@ -101,7 +101,7 @@ export const TOOLS: Tool[] = [
   vision('cocina', 'conteo-ingredientes', 'Contador de porciones', 'Marca una empanada, galleta o fruta y cuenta cuántas hay.', 'comida', { type: 'exemplar', unit: 'porciones' }),
   vision('cocina', 'emplatado', 'Localizador de ingredientes', 'Pregunta dónde está cada ingrediente en la mesa.', 'comida', { type: 'prompt', prompts: [p('Arroz', 'rice'), p('Verduras', 'vegetables'), p('Carne', 'meat'), p('Salsa', 'sauce'), p('Plato', 'a plate')] }),
   chat('cocina', 'chef', 'Chef local y sustituciones', 'Recetas, reemplazos de ingredientes y escalado de porciones.', 'Eres un chef profesional.', ['Receta con arroz, huevo y tomate', '¿Con qué sustituyo la mantequilla en una torta?', 'Escala una receta de 4 a 25 porciones']),
-  { area: 'cocina', id: 'notas-cocina', title: 'Notas de cocina por voz', description: 'Dicta recetas o pedidos con las manos ocupadas.', kind: 'audio', task: 'transcribe' },
+  { area: 'cocina', id: 'notas-cocina', title: 'Notas de cocina por voz', description: 'Dicta recetas o pedidos con las manos ocupadas.', kind: 'audio', task: 'transcribe', sample: 'conversacion' },
   vision('cocina', 'etiquetas', 'Lector de etiquetas', 'Extrae ingredientes y fechas de vencimiento de un empaque.', 'documento', { type: 'ocr', post: 'text' }),
 
   vision('legal', 'ocr', 'Escáner de documentos (OCR)', 'Extrae el texto de contratos, actas o cartas sin subirlos a internet.', 'documento', { type: 'ocr', post: 'text' }),
@@ -114,7 +114,7 @@ export const TOOLS: Tool[] = [
   chat('lenguaje', 'chat', 'Chat local privado', 'Conversa con un modelo que corre en tu navegador.', 'Eres un asistente útil.', ['Explícame qué es la inteligencia artificial local', 'Ayúdame a escribir un correo formal', 'Dame ideas de proyectos con visión por computador']),
   chat('lenguaje', 'traductor', 'Traductor multilingüe', 'Traduce entre español, inglés, portugués, francés y más.', 'Eres un traductor profesional. Responde solo con la traducción.', ['¿Dónde queda la estación de tren más cercana?'], true),
   { area: 'lenguaje', id: 'transcriptor', title: 'Transcriptor con hablantes', description: 'Audio o micrófono a texto con separación por persona.', kind: 'audio', task: 'transcribe', diarize: true, sample: 'conversacion' },
-  { area: 'lenguaje', id: 'dictado', title: 'Dictado rápido', description: 'Convierte una nota de voz en texto.', kind: 'audio', task: 'transcribe' },
+  { area: 'lenguaje', id: 'dictado', title: 'Dictado rápido', description: 'Convierte una nota de voz en texto.', kind: 'audio', task: 'transcribe', sample: 'conversacion' },
   { area: 'lenguaje', id: 'sonidos', title: 'Detector de sonidos', description: 'Identifica alarmas, voces, música, motores y 500 sonidos más.', kind: 'audio', task: 'sounds', sample: 'conversacion' },
   chat('lenguaje', 'redactor', 'Resumen y redacción', 'Resume, corrige y reescribe textos.', 'Eres un editor de textos. Resumes y corriges conservando el sentido.', ['Corrige la ortografía de: "haber si nos vemos mas tarde"', 'Resume este texto en 3 puntos:']),
 

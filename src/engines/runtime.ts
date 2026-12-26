@@ -17,6 +17,7 @@ export const telemetry = {
   lastModel: '',
   backend: '' as '' | 'webgpu' | 'wasm',
   accelerator: 'auto' as Accelerator,
+  webGpu: null as boolean | null,
   version: 0,
 }
 
@@ -34,7 +35,26 @@ export function publish(patch: Partial<typeof telemetry>) {
 
 export const assetUrl = (path: string) => new URL(import.meta.env.BASE_URL + path, location.href).href
 
-export const hasWebGpu = () => 'gpu' in navigator
+export const hasWebGpu = () => telemetry.webGpu ?? (typeof navigator !== 'undefined' && 'gpu' in navigator)
+
+let gpuProbe: Promise<boolean> | null = null
+export function probeWebGpu(): Promise<boolean> {
+  gpuProbe ??= (async () => {
+    if (typeof navigator === 'undefined' || !('gpu' in navigator) || !navigator.gpu) return false
+    try {
+      const adapter = await navigator.gpu.requestAdapter()
+      return adapter !== null
+    } catch {
+      return false
+    }
+  })().then((ok) => {
+    publish({ webGpu: ok })
+    return ok
+  })
+  return gpuProbe
+}
+
+if (typeof navigator !== 'undefined') void probeWebGpu()
 
 let runtime: Promise<unknown> | null = null
 function ensureRuntime() {
@@ -115,7 +135,7 @@ export class Net {
     await ensureRuntime()
     const bytes = await fetchBytes(id, key)
     const wanted = telemetry.accelerator
-    const useGpu = !info.wasmOnly && key !== 'decoder' && wanted !== 'wasm' && hasWebGpu()
+    const useGpu = !info.wasmOnly && key !== 'decoder' && wanted !== 'wasm' && (await probeWebGpu())
     if (useGpu) {
       try {
         return new Net(await loadAndCompile(bytes, { accelerator: 'webgpu' }), 'webgpu', info.name)

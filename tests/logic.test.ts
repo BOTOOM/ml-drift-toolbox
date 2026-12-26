@@ -11,6 +11,8 @@ import { hasTemplateDetail, matchTemplate } from '../src/lib/template'
 import { countCrossings, speedKmh, Tracker } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
+import { formatLlmError } from '../src/engines/llm'
+import { formatProgressText } from '../src/ui/common'
 
 const box = (x: number, classId = 2) => ({ x, y: 0, w: 20, h: 20, score: 0.9, classId })
 
@@ -34,6 +36,12 @@ describe('catalog', () => {
 
   it('uses the food photo for portion counting', () => {
     expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: 'comida' })
+  })
+
+  it('provides a bundled sample for every audio tool', () => {
+    const audioTools = TOOLS.filter((t) => t.kind === 'audio')
+    expect(audioTools.length).toBeGreaterThan(0)
+    for (const tool of audioTools) expect(tool.sample).toBeTruthy()
   })
 })
 
@@ -293,5 +301,19 @@ describe('generation guard', () => {
   it('detects a model stuck repeating a sentence', () => {
     expect(isLooping('La capital es París. '.repeat(4))).toBe(true)
     expect(isLooping('1. Casco\n2. Guantes\n3. Botas\n4. Gafas\n5. Arnés y línea de vida certificada.')).toBe(false)
+  })
+})
+
+describe('error and progress formatting', () => {
+  it('translates common LLM initialization failures into actionable messages', () => {
+    expect(formatLlmError(new Error('No GPU adapter found.'))).toMatch(/WebGPU/i)
+    expect(formatLlmError(new Error('WebGPU out of memory'), 'Gemma 4 E2B')).toMatch(/memoria.*Gemma 4 E2B/i)
+    expect(formatLlmError(new Error('Failed to fetch'), 'Qwen3 0.6B')).toMatch(/descargar Qwen3 0\.6B/i)
+    expect(formatLlmError(new Error('Unexpected error'))).toBe('Unexpected error')
+  })
+
+  it('formats model download progress with and without total bytes', () => {
+    expect(formatProgressText({ label: 'Whisper Tiny', loaded: 20_500_000, total: 41_000_000 })).toBe('Descargando Whisper Tiny · 21 / 41 MB (50%)')
+    expect(formatProgressText({ label: 'Silero VAD', loaded: 1_500_000, total: 0 })).toBe('Descargando Silero VAD · 1.5 MB')
   })
 })
