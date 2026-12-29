@@ -31,3 +31,34 @@ function sampleReceipt(): string {
 }
 
 export const sampleUrl = async (sample: Sample) => (sample === 'documento' ? sampleReceipt() : assetUrl(`samples/${FILES[sample]}`))
+
+export interface VisionExample {
+  id: string
+  label: string
+  kind: 'video' | 'image'
+  url: string
+  defaultLine?: [number, number, number, number]
+  scalePxPerM?: number
+}
+
+export function visionExamples(toolId: string): VisionExample[] {
+  if (toolId !== 'trafico' && toolId !== 'aforo') return []
+  const crossing: VisionExample = {
+    id: 'paso-peatonal',
+    label: 'Paso peatonal diagonal',
+    kind: 'video',
+    url: assetUrl('samples/paso-peatonal.webm'),
+    defaultLine: [0.39, 0.8, 0.94, 0.72],
+  }
+  if (toolId === 'aforo') {
+    return [
+      { id: 'gente', label: 'Personas en la calle (foto)', kind: 'image', url: assetUrl('samples/gente.jpg') },
+      crossing,
+    ]
+  }
+  return [
+    { id: 'trafico', label: 'Avenida urbana mixta', kind: 'video', url: assetUrl('samples/trafico.webm'), defaultLine: [0.08, 0.71, 0.96, 0.71] },
+    { id: 'trafico-motos', label: 'Intersección con motos', kind: 'video', url: assetUrl('samples/trafico-motos.webm'), defaultLine: [0.06, 0.69, 0.94, 0.76] },
+    crossing,
+  ]
+}

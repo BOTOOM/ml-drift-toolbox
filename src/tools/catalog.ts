@@ -69,7 +69,7 @@ const chat = (area: AreaId, id: string, title: string, description: string, role
 })
 
 export const TOOLS: Tool[] = [
-  vision('civil', 'trafico', 'Conteo de tráfico y velocidad', 'Cuenta autos, motos, buses, camiones y peatones que cruzan una línea y estima su velocidad.', 'trafico', { type: 'detect', classes: [...VEHICLES, person], line: true }),
+  vision('civil', 'trafico', 'Conteo de tráfico y velocidad', 'Cuenta cruces de vehículos y detecciones de personas por separado. Estima la velocidad vehicular con una escala configurada.', 'trafico', { type: 'detect', classes: [...VEHICLES, person], line: true }),
   vision('civil', 'ladrillos', 'Contador de ladrillos y materiales', 'Marca un ladrillo (o bloque, tubo, saco) y cuenta todos los iguales, con cálculo de costo.', 'ladrillos', { type: 'exemplar', unit: 'ladrillos' }),
   vision('civil', 'medidor', 'Medidor de distancias y áreas', 'Calibra con un objeto de tamaño conocido y mide longitudes y áreas sobre la foto.', 'ladrillos', { type: 'measure' }),
   vision('civil', 'profundidad-obra', 'Mapa de profundidad de obra', 'Visualiza qué está más cerca y compara profundidades relativas entre puntos.', 'obra', { type: 'depth' }),
