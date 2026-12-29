@@ -23,6 +23,10 @@ const FILES: Record<Exclude<Sample, 'documento'>, string> = {
   comida: 'comida.jpg',
   trafico: 'trafico.webm',
   conversacion: 'conversacion.mp3',
+  cocinaPedido: 'cocina-pedido.mp3',
+  dictadoNota: 'dictado-nota.mp3',
+  audienciaReunion: 'audiencia-reunion.mp3',
+  sonidosEntorno: 'sonidos-entorno.mp3',
 }
 
 function sampleReceipt(): string {

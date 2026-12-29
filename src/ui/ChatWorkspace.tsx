@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createChat, formatLlmError, type Chat } from '../engines/llm'
 import { LLMS } from '../engines/models'
 import { subscribe, telemetry } from '../engines/runtime'
+import type { ChatExample } from '../tools/catalog'
 import { Button, Card, CopyButton, fileLabelFocus, formatProgressText, inputClass, ProgressBar, useDownloadProgress } from './common'
 
 const LANGUAGES = ['español', 'inglés', 'portugués', 'francés', 'alemán', 'italiano', 'chino', 'japonés']
@@ -15,7 +16,7 @@ interface ChatMessage {
   stopped?: boolean
 }
 
-export function ChatWorkspace({ system, starters, translator }: { system: string; starters: string[]; translator?: boolean }) {
+export function ChatWorkspace({ system, starters, translator }: { system: string; starters: ChatExample[]; translator?: boolean }) {
   const [modelId, setModelId] = useState(LLMS[0].id)
   const [custom, setCustom] = useState<File | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -203,20 +204,25 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             </p>
           )}
           {messages.length === 0 && (
-            <div className="max-w-xl">
+            <div className="max-w-2xl">
               <p className="text-2xl font-medium tracking-tight">{translator ? 'Escribe o pega un texto para traducirlo.' : 'Escribe tu pregunta o empieza con un ejemplo.'}</p>
-              <div className="mt-4 flex flex-col items-start gap-2">
-                {starters.map((s) => (
-                  <Button
-                    key={s}
-                    className="justify-start text-left"
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {starters.map((example) => (
+                  <button
+                    key={example.label}
+                    type="button"
+                    disabled={busy}
                     onClick={() => {
-                      setDraft(s)
+                      if (translator && example.target) setTarget(example.target)
+                      setDraft(example.prompt)
+                      setAttachmentNote('')
                       textareaRef.current?.focus()
                     }}
+                    className="cursor-pointer rounded-sm border border-line bg-paper p-3 text-left transition-colors hover:border-ink disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {s}
-                  </Button>
+                    <span className="block text-sm font-semibold">{example.label}</span>
+                    <span className="mt-0.5 block text-xs text-muted">{example.description}</span>
+                  </button>
                 ))}
               </div>
             </div>

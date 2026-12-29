@@ -38,10 +38,29 @@ describe('catalog', () => {
     expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: ['galletas', 'comida'] })
   })
 
-  it('provides a bundled sample for every audio tool', () => {
+  it('provides labeled domain-specific examples for every audio and chat tool', () => {
     const audioTools = TOOLS.filter((t) => t.kind === 'audio')
     expect(audioTools.length).toBeGreaterThan(0)
-    for (const tool of audioTools) expect(tool.sample).toBeTruthy()
+    for (const tool of audioTools) {
+      expect(tool.sample).toBeTruthy()
+      expect(tool.examples?.length).toBeGreaterThan(0)
+      for (const ex of tool.examples ?? []) {
+        expect(ex.label.trim().length).toBeGreaterThan(0)
+        expect(ex.description.trim().length).toBeGreaterThan(0)
+      }
+    }
+    const chatTools = TOOLS.filter((t) => t.kind === 'chat')
+    expect(chatTools.length).toBeGreaterThan(0)
+    for (const tool of chatTools) {
+      expect(tool.starters.length).toBeGreaterThanOrEqual(3)
+      for (const ex of tool.starters) {
+        expect(ex.label.trim().length).toBeGreaterThan(0)
+        expect(ex.description.trim().length).toBeGreaterThan(0)
+        expect(ex.prompt.trim().length).toBeGreaterThan(30)
+        expect(ex.prompt.trim().endsWith(':')).toBe(false)
+        if (tool.translator) expect(ex.target).toBeTruthy()
+      }
+    }
   })
 })
 

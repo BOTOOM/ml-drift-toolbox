@@ -1,7 +1,7 @@
 import { AudioLines, Download, FileAudio, Mic, Sparkles, Square, Users } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { decodeAudio, loadSoundClassifier, loadTranscriber, type SoundEvent, type Utterance, type WhisperLanguage, type WhisperSize } from '../engines/audio'
-import type { Sample } from '../tools/catalog'
+import type { AudioExample, Sample } from '../tools/catalog'
 import { Button, Card, CopyButton, download, errorText, Field, fileButtonClass, fileLabelFocus, formatProgressText, inputClass, ProgressBar, Stat, Steps, useDownloadProgress } from './common'
 import { sampleUrl } from './samples'
 
@@ -15,8 +15,13 @@ function formatEventLabels(labels: SoundEvent['labels']) {
   return list.map((l) => `${l.label} ${(l.score * 100).toFixed(0)}%`).join(' · ')
 }
 
-export function AudioWorkspace({ task, diarize = false, sample }: { task: 'transcribe' | 'sounds'; diarize?: boolean; sample?: Sample }) {
-  const [clip, setClip] = useState<{ url: string; name: string; objectUrl?: boolean } | null>(null)
+export function AudioWorkspace({ task, diarize = false, sample, examples }: { task: 'transcribe' | 'sounds'; diarize?: boolean; sample?: Sample; examples?: AudioExample[] }) {
+  const list: AudioExample[] = examples?.length
+    ? examples
+    : sample
+      ? [{ sample, label: 'Audio de ejemplo', description: 'Audio incluido para probar la herramienta.' }]
+      : []
+  const [clip, setClip] = useState<{ url: string; name: string; description?: string; objectUrl?: boolean } | null>(null)
   const [language, setLanguage] = useState<WhisperLanguage>('auto')
   const [size, setSize] = useState<WhisperSize>('whisperTiny')
   const [speakers, setSpeakers] = useState(0)
@@ -38,16 +43,25 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
     if (clipUrlRef.current) URL.revokeObjectURL(clipUrlRef.current)
   }, [])
 
-  function useClip(url: string, name: string, objectUrl = false) {
+  function useClip(url: string, name: string, objectUrl = false, description?: string) {
     runId.current++
     if (clipUrlRef.current) URL.revokeObjectURL(clipUrlRef.current)
     clipUrlRef.current = objectUrl ? url : null
-    setClip({ url, name, objectUrl })
+    setClip({ url, name, description, objectUrl })
     setUtterances(null)
     setEvents(null)
     setNames({})
     setStatus('')
     setError('')
+  }
+
+  function loadExample(example: AudioExample) {
+    void sampleUrl(example.sample)
+      .then((url) => {
+        if (example.language) setLanguage(example.language)
+        useClip(url, example.label, false, example.description)
+      })
+      .catch((e) => setError(errorText(e)))
   }
 
   function seekTo(seconds: number) {
@@ -142,11 +156,17 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
       <div className="min-w-0 space-y-3">
         <Steps steps={[sample ? 'Usa el ejemplo, sube un audio o graba' : 'Sube un audio o graba', task === 'sounds' ? 'Pulsa «Detectar sonidos»' : 'Pulsa «Transcribir»', 'Toca un tiempo para escucharlo']} />
         <div className="flex flex-wrap items-center gap-2">
-          {sample && (
-            <Button disabled={!!status || recording} onClick={() => void sampleUrl(sample).then((url) => useClip(url, 'Conversación de ejemplo (inglés)')).catch((e) => setError(errorText(e)))}>
-              <Sparkles size={16} /> Usar ejemplo
+          {list.map((ex) => (
+            <Button
+              key={`${ex.sample}-${ex.label}`}
+              variant={clip?.name === ex.label ? 'active' : 'ghost'}
+              disabled={!!status || recording}
+              title={ex.description}
+              onClick={() => loadExample(ex)}
+            >
+              <Sparkles size={16} /> {list.length === 1 ? `Ejemplo: ${ex.label}` : ex.label}
             </Button>
-          )}
+          ))}
           <label className={`${fileLabelFocus} ${fileButtonClass} ${status || recording ? 'pointer-events-none opacity-40' : ''}`}>
             <FileAudio size={16} /> Subir audio o video
             <input
@@ -171,9 +191,12 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
 
         <Card title={clip?.name ?? 'Audio'}>
           {clip ? (
-            <audio ref={audioRef} controls src={clip.url} className="w-full" />
+            <>
+              {clip.description && <p className="mb-2 text-xs text-muted">{clip.description}</p>}
+              <audio ref={audioRef} controls src={clip.url} className="w-full" />
+            </>
           ) : (
-            <p className="text-sm text-muted">{sample ? 'Sube un archivo, graba con el micrófono o usa el ejemplo.' : 'Sube un archivo o graba con el micrófono.'}</p>
+            <p className="text-sm text-muted">{list.length ? 'Elige un ejemplo de arriba, sube un archivo o graba con el micrófono.' : 'Sube un archivo o graba con el micrófono.'}</p>
           )}
           {status && (
             <div role="status" className="mt-3 space-y-2 font-mono text-xs">
