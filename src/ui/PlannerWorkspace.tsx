@@ -6,11 +6,32 @@ import { Button, Card, CopyButton, Field, inputClass, Stat } from './common'
 
 type ChatTool = Extract<Tool, { kind: 'chat' }>
 
+function ScheduleReference({ schedule }: { schedule: [string, string][] }) {
+  return (
+    <aside aria-label="Horarios del plan local" className="shrink-0 border-b border-current/30 bg-current/5 p-3">
+      <h4 className="text-xs font-semibold uppercase tracking-wide">Plan local · sin modelo</h4>
+      <dl className="my-2 grid grid-cols-2 gap-x-2 gap-y-1 sm:grid-cols-4">
+        {schedule.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs">{label}</dt>
+            <dd className="font-mono text-sm font-semibold tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-xs">El borrador del modelo puede confundir las horas. Usa las del plan local.</p>
+    </aside>
+  )
+}
+
 export function PlannerWorkspace({ id, tool }: { id: PlannerId; tool: ChatTool }) {
   const options = planners[id]
   const [planner, setPlanner] = useState(options[0])
   const [inputs, setInputs] = useState(() => initialInputs(planner))
-  const [chatPlan, setChatPlan] = useState('')
+  const [chat, setChat] = useState<'closed' | 'open' | 'expired'>('closed')
+  function updatePlan(next: Record<string, string>) {
+    setInputs(next)
+    if (chat === 'open') setChat('expired')
+  }
   const result = planner.calculate(inputs)
   const summary = 'error' in result ? '' : [
     planner.title,
@@ -27,7 +48,7 @@ export function PlannerWorkspace({ id, tool }: { id: PlannerId; tool: ChatTool }
             onClick={() => {
               if (option === planner) return
               setPlanner(option)
-              setInputs(initialInputs(option))
+              updatePlan(initialInputs(option))
             }}>
             {option.title}
           </Button>
@@ -41,11 +62,11 @@ export function PlannerWorkspace({ id, tool }: { id: PlannerId; tool: ChatTool }
               <Field key={key} label={field.label}>
                 <input className={`${inputClass} w-32 max-w-1/2`} type={field.type} required
                   {...(field.type === 'number' && { min: field.min, max: field.max, step: field.step })}
-                  value={inputs[key]} onChange={(event) => setInputs({ ...inputs, [key]: event.target.value })} />
+                  value={inputs[key]} onChange={(event) => updatePlan({ ...inputs, [key]: event.target.value })} />
               </Field>
             ))}
           </div>
-          <Button className="mt-4" onClick={() => setInputs(initialInputs(planner))}>Restablecer ejemplo</Button>
+          <Button className="mt-4" onClick={() => updatePlan(initialInputs(planner))}>Restablecer ejemplo</Button>
         </Card>
         <Card title="Cálculo local · sin modelo">
           {'error' in result ? <p role="alert" className="text-sm">{result.error}</p> : (
@@ -67,16 +88,17 @@ export function PlannerWorkspace({ id, tool }: { id: PlannerId; tool: ChatTool }
         </Card>
       </div>
       <Card title="Asistente de texto opcional">
-        <p className="mb-3 text-sm">El chat usa WebGPU para ayudarte a redactar. Los resultados de arriba no dependen del chat.</p>
-        {chatPlan && chatPlan !== summary && (
-          <p className="mb-2 text-sm" role="status">El chat conserva los datos anteriores. Reinícialo para usar el nuevo plan.</p>
+        <p className="mb-3 text-sm">El chat usa WebGPU para redactar. Si cambias el plan, se cerrará la conversación y se descartará el borrador.</p>
+        {chat === 'expired' && (
+          <p className="mb-2 text-sm" role="status">El plan cambió. Se cerró el chat anterior.</p>
         )}
-        {chatPlan !== summary && <Button disabled={!summary} onClick={() => setChatPlan(summary)}>
-          {chatPlan ? 'Reiniciar chat con estos datos' : 'Abrir chat con estos datos'}
+        {chat !== 'open' && <Button disabled={!summary} onClick={() => setChat('open')}>
+          {chat === 'expired' ? 'Abrir chat con el plan actualizado' : 'Abrir chat con estos datos'}
         </Button>}
-        {chatPlan && <div className="mt-3">
-          <ChatWorkspace key={chatPlan} starters={tool.starters}
-            system={`${tool.system}\nNo recalcules ni cambies los resultados de este plan local:\n${chatPlan}`} />
+        {chat === 'open' && !('error' in result) && <div className="mt-3">
+          <ChatWorkspace key={summary} starters={tool.starters}
+            draftReference={result.schedule && <ScheduleReference schedule={result.schedule} />}
+            system={`${tool.system}\nNo recalcules ni cambies los resultados de este plan local:\n${summary}`} />
         </div>}
       </Card>
     </div>

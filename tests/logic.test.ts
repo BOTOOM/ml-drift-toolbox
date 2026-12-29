@@ -17,7 +17,9 @@ import { formatMicError } from '../src/ui/AudioWorkspace'
 import { summarizeTraffic, trafficCsv } from '../src/ui/analyzers'
 import { formatProgressText } from '../src/ui/common'
 import { cameraErrorMessage } from '../src/ui/VisionWorkspace'
-import { parseBlocks, parseInline } from '../src/ui/FormattedText'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { FormattedText, parseBlocks, parseInline } from '../src/ui/FormattedText'
 
 const box = (x: number, classId = 2) => ({ x, y: 0, w: 20, h: 20, score: 0.9, classId })
 
@@ -661,5 +663,28 @@ describe('FormattedText parser', () => {
     expect(parseInline('<script>alert(1)</script> ![foto](https://example.com/a.png)')).toEqual([
       { kind: 'text', text: '<script>alert(1)</script> ![foto](https://example.com/a.png)' },
     ])
+  })
+
+  it('renders theme-agnostic currentColor classes with no hardcoded dark/light colors and no raw HTML execution', () => {
+    const html = renderToStaticMarkup(
+      createElement(FormattedText, {
+        text: [
+          '### Tarjeta 1',
+          'Según el plan local, el límite de entrega es **10:00** y la salida es **08:40**.',
+          '- **Pregunta:** ¿Qué ocurre con `H2O`?',
+          '- <script>alert(1)</script> ![x](https://evil.example/a.png)',
+          '',
+          '| Concepto | Valor |',
+          '| --- | --- |',
+          '| Límite | **10:00** |',
+        ].join('\n'),
+      }),
+    )
+    expect(html).toContain('<strong')
+    expect(html).toContain('10:00')
+    expect(html).toContain('<table')
+    expect(html).not.toMatch(/\b(?:text|bg|border|divide)-(?:slate|neutral|gray|zinc|stone|white|black|cyan)-/)
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('<img')
   })
 })

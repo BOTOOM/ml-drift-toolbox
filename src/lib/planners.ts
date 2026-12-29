@@ -2,7 +2,7 @@ type Input = { label: string; initial: string } & (
   | { type: 'time' }
   | { type: 'number'; min: number; max: number; step: number }
 )
-type Report = { label: string; value: string; rows: [string, string][] }
+type Report = { label: string; value: string; rows: [string, string][]; schedule?: [string, string][] }
 type Calculation = Report | { error: string }
 
 export interface Planner {
@@ -68,8 +68,13 @@ const deadline = plan('Hora límite', 'Dos entregas en orden A → B. El límite
   const b = a + unloadA + second
   const finish = b + unloadB
   const duration = finish - start
+  const latestStart = clock(limit - duration)
   return {
-    label: 'Última salida para cumplir', value: clock(limit - duration),
+    label: 'Última salida para cumplir', value: latestStart,
+    schedule: [
+      ['Salida prevista', clock(start)], ['Límite de entrega', clock(limit)],
+      ['Última salida posible', latestStart], ['Fin previsto en B', clock(finish)],
+    ],
     rows: [
       ['Duración total', `${duration} min`],
       ['A · llegada → fin', `${clock(a)} → ${clock(a + unloadA)}`],
@@ -103,7 +108,14 @@ const windows = plan('Ventanas de recepción', 'Compara ambos órdenes el mismo 
     }
     if (fits) valid.push(route.join(' → '))
   }
-  return { label: 'Órdenes viables', value: valid.join(' / ') || 'Ninguno', rows }
+  const orders = valid.join(' / ') || 'Ninguno'
+  return {
+    label: 'Órdenes viables', value: orders, rows,
+    schedule: [
+      ['Salida prevista', clock(start)], ['Órdenes viables', orders],
+      ['Ventana A', `${clock(openA)}–${clock(closeA)}`], ['Ventana B', `${clock(openB)}–${clock(closeB)}`],
+    ],
+  }
 })
 
 const punctuality = plan('Puntualidad', 'Compara tres entregas del mismo día. Llegar antes o a la hora cuenta como puntual.', {
@@ -115,6 +127,11 @@ const punctuality = plan('Puntualidad', 'Compara tres entregas del mismo día. L
   const onTime = delays.filter((delay) => delay <= 0).length
   return {
     label: `${onTime} de 3 entregas puntuales`, value: `${format(onTime * 100 / 3)} %`,
+    schedule: [
+      ['A · promesa → llegada', `${clock(dueA)} → ${clock(actualA)}`],
+      ['B · promesa → llegada', `${clock(dueB)} → ${clock(actualB)}`],
+      ['C · promesa → llegada', `${clock(dueC)} → ${clock(actualC)}`],
+    ],
     rows: delays.map((delay, i) => [`Entrega ${'ABC'[i]}`, delay === 0 ? 'A tiempo' : `${Math.abs(delay)} min ${delay > 0 ? 'tarde' : 'antes'}`]),
   }
 })

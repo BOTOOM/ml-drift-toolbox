@@ -33,6 +33,24 @@ describe('local professional plans', () => {
     expect(calculate(route, { first: '-1' })).toHaveProperty('error')
   })
 
+  it('keeps the departure, deadline and calculated times distinct in the chat reference', () => {
+    const [route, windows, punctuality] = planners.despachos
+    expect(calculate(route, { limit: '10:00' })).toMatchObject({
+      schedule: [['Salida prevista', '08:00'], ['Límite de entrega', '10:00'],
+        ['Última salida posible', '08:40'], ['Fin previsto en B', '09:20']],
+    })
+    expect(calculate(route, { start: '23:50', limit: '23:59' })).toMatchObject({
+      schedule: [['Salida prevista', '23:50'], ['Límite de entrega', '23:59'],
+        ['Última salida posible', '22:39'], ['Fin previsto en B', '01:10 (+1 d)']],
+    })
+    expect(calculate(windows, { closeB: '09:15' })).toMatchObject({
+      schedule: expect.arrayContaining([['Ventana B', '08:00–09:15']]),
+    })
+    expect(calculate(punctuality, { actualA: '08:42' })).toMatchObject({
+      schedule: expect.arrayContaining([['A · promesa → llegada', '08:30 → 08:42']]),
+    })
+  })
+
   it('checks end of unloading, not just arrival, and counts early deliveries', () => {
     const [, windows, punctuality] = planners.despachos
     expect(calculate(windows)).toMatchObject({ value: 'B → A' })
