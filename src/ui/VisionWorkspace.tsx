@@ -11,7 +11,14 @@ import { createSession, depthAt, drawCanvasLabel, drawCountingLine, type Marks, 
 import { Button, Card, download, errorText, Field, fileLabelFocus, inputClass, Stat } from './common'
 import { sampleUrl } from './samples'
 
-type Source = { kind: 'image' | 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
+type PhotoSample = {
+  id: Sample
+  label: string
+  note: string
+  url: () => string
+  preset: { exemplar: [Point, Point] }
+}
+type Source = { kind: 'image'; url: string; photoSample?: PhotoSample } | { kind: 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
 type RunProgress = {
   state: 'running' | 'complete' | 'stopped'
   time: number
@@ -97,7 +104,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setStoppedWhileLoading(stillLoading)
   }
 
-  const show = useCallback(() => {
+  const show = useCallback((selection?: [Point, Point]) => {
     const canvas = canvasRef.current
     if (!canvas) return
     canvas.width = frameRef.current.width
@@ -105,6 +112,13 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     const ctx = context(canvas)
     ctx.drawImage(frameRef.current, 0, 0)
     if (countLine && readyRef.current) drawCountingLine(ctx, marksRef.current.line)
+    const box = selection ?? (sourceRef.current?.kind === 'image' ? marksRef.current.exemplar : null)
+    if (box) {
+      const [a, b] = box
+      ctx.strokeStyle = '#fbbf24'
+      ctx.lineWidth = Math.max(2, canvas.width / 320)
+      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
+    }
   }, [countLine])
 
   const grab = useCallback((media: HTMLImageElement | HTMLVideoElement) => {
@@ -186,7 +200,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     }
     if (source.kind === 'image') {
       const image = new Image()
-      image.onload = () => loaded(image)
+      image.onload = () => {
+        if (!loaded(image) || !source.photoSample) return
+        const { width, height } = frameRef.current
+        const point = ({ x, y }: Point): Point => ({ x: x * width, y: y * height })
+        const [a, b] = source.photoSample.preset.exemplar
+        marksRef.current.exemplar = [point(a), point(b)]
+        show()
+      }
       image.onerror = () => failed('No se pudo abrir la imagen. Prueba con otro archivo.')
       image.src = source.url
       return () => {
@@ -433,13 +454,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     ]
     if (task.type === 'exemplar') marksRef.current.exemplar = box
     else marksRef.current.zone = box
-    show()
-    const ctx = context(canvasRef.current!)
-    ctx.strokeStyle = '#fbbf24'
-    ctx.lineWidth = Math.max(2, ctx.canvas.width / 320)
-    ctx.beginPath()
-    ctx.rect(box[0].x, box[0].y, box[1].x - box[0].x, box[1].y - box[0].y)
-    ctx.stroke()
+    show(box)
     if (!running) void run()
   }
 
@@ -516,7 +531,9 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="space-y-3">
-        {task.type === 'exemplar' && <p className="text-sm text-slate-300">Arrastra un rectángulo alrededor de un solo objeto en la imagen; luego pulsa «Analizar» para contar los similares.</p>}
+        {task.type === 'exemplar' && <p className="text-sm text-slate-300">
+          {source?.kind === 'image' && source.photoSample ? source.photoSample.note : 'Arrastra un rectángulo alrededor de un solo objeto en la imagen; luego pulsa «Analizar» para contar los similares.'}
+        </p>}
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
             <Sparkles size={16} /> Ejemplo
