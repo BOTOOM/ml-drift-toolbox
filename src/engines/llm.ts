@@ -133,8 +133,33 @@ export function createEngineManager<TEngine extends ClosableEngine, TArgs extend
 let runtime: ReturnType<typeof loadLiteRtLm> | undefined
 let loadingToken = 0
 
+class LlmError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'LlmError'
+  }
+}
+
+function collectErrorText(error: unknown): string {
+  const parts: string[] = []
+  let cur: unknown = error
+  const seen = new Set<unknown>()
+  while (cur && !seen.has(cur)) {
+    seen.add(cur)
+    if (cur instanceof Error) {
+      if (cur.message) parts.push(cur.message)
+      cur = cur.cause
+    } else {
+      parts.push(String(cur))
+      break
+    }
+  }
+  return parts.join(' | ')
+}
+
 export function formatLlmError(error: unknown, modelLabel?: string): string {
-  const raw = error instanceof Error ? error.message : String(error)
+  if (error instanceof LlmError) return error.message
+  const raw = collectErrorText(error)
   if (/token id|out of range|vocab size|sampler|invalid_argument/i.test(raw)) {
     return `El modelo ${modelLabel ?? 'local'} devolvió un error interno de generación. Tu mensaje se conservó en el campo de texto: pulsa «Reintentar», usa «Nueva conversación» para reiniciar el chat o cambia de modelo.`
   }
@@ -144,8 +169,8 @@ export function formatLlmError(error: unknown, modelLabel?: string): string {
   if (/out of memory|oom|allocation|memory/i.test(raw)) {
     return `No hubo suficiente memoria para cargar ${modelLabel ?? 'el modelo'}. Tu mensaje se conservó en el campo de texto: cambia a SmolLM2 135M o Qwen3 0.6B y vuelve a enviarlo.`
   }
-  if (/failed to fetch|network|http \d+/i.test(raw)) {
-    return `No se pudo descargar ${modelLabel ?? 'el modelo'}. Tu mensaje se conservó en el campo de texto: verifica tu conexión y pulsa «Reintentar».`
+  if (/failed to fetch|load failed|network|err_blocked|err_failed|http \d+|status\s+\d{3}|download|cors|no se pudo descargar/i.test(raw)) {
+    return `No se pudo descargar ${modelLabel ?? 'el modelo'} (red o descarga bloqueada). Tu mensaje se conservó en el campo de texto: verifica tu conexión o permisos de red y pulsa «Reintentar».`
   }
   if (/no gpu adapter|webgpu/i.test(raw)) {
     return 'El chat local requiere un adaptador WebGPU activo (Chrome o Edge con aceleración por hardware). Las herramientas de visión y audio sí funcionan en CPU.'
@@ -173,7 +198,7 @@ const engineManager = createEngineManager(async (model: string | Blob, label: st
       },
     })
   } catch (e) {
-    throw new Error(formatLlmError(e, label), { cause: e })
+    throw new LlmError(formatLlmError(e, label), { cause: e })
   } finally {
     if (loadingToken === token) publish({ progress: null })
   }
