@@ -45,7 +45,8 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
     reset()
   }, [])
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest' })
+    if (messages.length) end.current?.scrollIntoView({ block: 'nearest' })
+    else end.current?.parentElement?.scrollTo({ top: 0 })
   }, [messages])
 
   async function send(text: string, isRetry = false) {
@@ -117,7 +118,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_260px] xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="order-2 space-y-3 lg:order-none lg:col-start-2 lg:row-start-1">
         <Card title="Modelo local">
           <div className="space-y-3">
@@ -182,7 +183,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
           </div>
         </Card>
       </div>
-      <div className="flex h-[calc(100dvh-19rem)] min-h-[26rem] min-w-0 flex-col border border-ink bg-panel lg:col-start-1 lg:row-start-1">
+      <div className="flex h-[min(calc(100dvh-19rem),48rem)] min-h-[22rem] short:h-[calc(100dvh-9rem)] short:min-h-56 min-w-0 flex-col border border-ink bg-panel lg:col-start-1 lg:row-start-1">
         {translator && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-sm">
             <span className="text-muted">Cada traducción se ejecuta de forma independiente.</span>
