@@ -2,6 +2,7 @@ import { loadClipSeg, CLIPSEG_SIZE, PROMPT_REQUIRED } from '../engines/clipseg'
 import { loadOcr } from '../engines/ocr'
 import { loadClassifier, loadDepth, loadDetector, loadFaceDetector, loadPlantIdentifier, loadPose, loadSelfieSegmenter, loadStreetSegmenter, type DepthMap, type Keypoint } from '../engines/vision'
 import { angle, extractAmounts, findPlates, findTotal, isValidCapacity, repCounter, wasteBin } from '../lib/analysis'
+import { manualMarkRadius, NO_CORRECTIONS, type ExemplarCorrections } from '../lib/exemplarCorrections'
 import { placeLabel, pointInPolygon, type Box, type Detection, type Point } from '../lib/geometry'
 import { context, heat, makeCanvas, type Frame } from '../lib/image'
 import { CITYSCAPES, CLASS, COCO } from '../lib/labels'
@@ -28,6 +29,7 @@ export interface Result {
   stats: { label: string; value: string | number; alert?: boolean }[]
   items: string[]
   text?: string
+  exemplarMatches?: Box[]
 }
 
 export interface FrameInfo {
@@ -63,6 +65,28 @@ export function drawBox(ctx: CanvasRenderingContext2D, box: Box, label: string, 
   ctx.lineWidth = 2 * unit
   ctx.strokeRect(box.x, box.y, box.w, box.h)
   if (label) drawCanvasLabel(ctx, label, { x: box.x, y: box.y - 16 * unit }, color)
+}
+
+export function drawExemplarMarks(ctx: CanvasRenderingContext2D, matches: readonly Box[], edits: ExemplarCorrections = NO_CORRECTIONS) {
+  matches.forEach((box, i) => {
+    if (!edits.removed.includes(i)) drawBox(ctx, box, String(i + 1), '#a3e635')
+  })
+  const radius = manualMarkRadius(ctx.canvas.width)
+  ctx.lineWidth = Math.max(1, radius / 6)
+  ctx.fillStyle = '#22d3ee'
+  ctx.strokeStyle = '#082f49'
+  for (const { x, y } of edits.added) {
+    ctx.beginPath()
+    ctx.arc(x, y, radius, 0, 2 * Math.PI)
+    ctx.fill()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(x - radius / 2, y)
+    ctx.lineTo(x + radius / 2, y)
+    ctx.moveTo(x, y - radius / 2)
+    ctx.lineTo(x, y + radius / 2)
+    ctx.stroke()
+  }
 }
 
 /** Paints a low-resolution per-pixel RGBA map over the whole output canvas. */
@@ -221,9 +245,10 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       if (box.w < 6 || box.h < 6) return { stats: [], items: ['El ejemplar es muy pequeño.'] }
       const template = gray(context(small).getImageData(box.x, box.y, box.w, box.h).data, box.w, box.h)
       if (!hasTemplateDetail(template)) return { stats: [], items: ['El ejemplar tiene poco contraste. Amplía la selección para incluir bordes o textura.'] }
-      const matches = matchTemplate(image, template, settings.threshold)
-      matches.forEach((m, i) => drawBox(ctx, { x: m.x / sx, y: m.y / sy, w: m.w / sx, h: m.h / sy }, `${i + 1}`, '#a3e635'))
-      return { stats: [{ label: 'coincidencias visuales estimadas', value: matches.length }], items: [`Posibles ${task.unit}; verifica las coincidencias antes de usar el conteo.`] }
+      const exemplarMatches = matchTemplate(image, template, settings.threshold)
+        .map(({ x, y, w, h }) => ({ x: x / sx, y: y / sy, w: w / sx, h: h / sy }))
+      drawExemplarMarks(ctx, exemplarMatches)
+      return { stats: [{ label: 'coincidencias visuales estimadas', value: exemplarMatches.length }], items: [`Posibles ${task.unit}; verifica las coincidencias antes de usar el conteo.`], exemplarMatches }
     }
   } else if (task.type === 'depth') {
     const estimate = await loadDepth()

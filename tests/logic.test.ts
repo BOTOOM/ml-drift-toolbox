@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { angle, extractAmounts, findPlates, findTotal, isLooping, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, repCounter, wasteBin } from '../src/lib/analysis'
+import { angle, extractAmounts, findPlates, findTotal, formatMeasuredArea, formatMeasuredDistance, isLooping, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, repCounter, wasteBin } from '../src/lib/analysis'
 import { ClipTokenizer, float16ToFloat32 } from '../src/lib/clipTokenizer'
 import { ctcDecode, textRegions } from '../src/lib/ctc'
 import { kaldiFbank, whisperMel } from '../src/lib/dsp'
+import { correctExemplarMatch, NO_CORRECTIONS, summarizeExemplarCount } from '../src/lib/exemplarCorrections'
 import { clampPoint, crossing, iou, isSelfIntersecting, nms, placeLabel, pointInPolygon } from '../src/lib/geometry'
 import { CLASS } from '../src/lib/labels'
 import { findRegions } from '../src/lib/regions'
@@ -45,7 +46,43 @@ describe('catalog', () => {
   })
 })
 
+describe('measurement readings', () => {
+  it('keeps short distances precise and still uses meters for longer distances', () => {
+    expect(formatMeasuredDistance(0.0254)).toBe('2,54 cm')
+    expect(formatMeasuredDistance(0.04)).toBe('4 cm')
+    expect(formatMeasuredDistance(0.00125)).toBe('1,25 mm')
+    expect(formatMeasuredDistance(1.25)).toBe('1,25 m')
+  })
+
+  it('displays small areas without rounding them to zero', () => {
+    expect(formatMeasuredArea(0)).toBe('0 mm²')
+    expect(formatMeasuredArea(0.000025)).toBe('25 mm²')
+    expect(formatMeasuredArea(0.000625)).toBe('6,25 cm²')
+    expect(formatMeasuredArea(1.25)).toBe('1,25 m²')
+  })
+})
+
 describe('counting', () => {
+  it('removes individual automatic matches and adds or removes manual marks', () => {
+    const matches = [{ x: 0, y: 0, w: 20, h: 20 }, { x: 10, y: 0, w: 20, h: 20 }]
+    const removed = correctExemplarMatch(matches, NO_CORRECTIONS, { x: 18, y: 10 }, 2)
+    expect(removed).toEqual({ removed: [1], added: [] })
+    const p = { x: 26, y: 10 }
+    const added = correctExemplarMatch(matches, removed, p, 2)
+    expect(added).toEqual({ removed: [1], added: [p] })
+    expect(correctExemplarMatch(matches, added, { x: 27, y: 10 }, 2)).toEqual(removed)
+    expect(correctExemplarMatch([], NO_CORRECTIONS, p, 2)).toEqual({ removed: [], added: [p] })
+  })
+
+  it('calculates costs and area from corrected counts and rejects invalid pricing inputs', () => {
+    const edits = { removed: [0], added: Array.from({ length: 8 }, (_, x) => ({ x, y: 1 })) }
+    expect(summarizeExemplarCount(29, edits, 2.5, 18)).toEqual({
+      estimated: 29, removed: 1, added: 8, total: 36, cost: 90, area: 2,
+    })
+    expect(summarizeExemplarCount(0, NO_CORRECTIONS, 0, 18)).toMatchObject({ total: 0, cost: 0, area: 0 })
+    expect(summarizeExemplarCount(29, edits, -2, 0)).toMatchObject({ total: 36, cost: null, area: null })
+  })
+
   it('clamps selections to the frame and rejects uniform or near-uniform exemplars', () => {
     expect(clampPoint({ x: -5, y: 26 }, 20, 25)).toEqual({ x: 0, y: 25 })
     expect(clampPoint({ x: 3, y: 4 }, 20, 25)).toEqual({ x: 3, y: 4 })
