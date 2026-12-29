@@ -172,9 +172,13 @@ export function App() {
   const menu = useRef<HTMLDialogElement>(null)
   const menuTrigger = useRef<HTMLButtonElement>(null)
   const closeMenu = useRef<HTMLButtonElement>(null)
-  const previous = useRef<{ y: number; href: string } | null>(null)
+  const previous = useRef<{ y: number; href: string; index: number } | null>(null)
+  const toolTop = useRef<HTMLDivElement>(null)
+  const shownTool = useRef<string | undefined>(undefined)
+  const openedTool = useRef<string | undefined>(undefined)
   const revealOnReturn = useRef(false)
   const tool = TOOLS.find((t) => hash === `#/t/${t.id}`)
+  shownTool.current ??= tool?.id ?? ''
   const matching = searchTools(query).filter((item) => kind === 'all' || item.kind === kind)
   const counts: Record<string, number> = { all: matching.length }
   for (const item of matching) counts[item.area] = (counts[item.area] ?? 0) + 1
@@ -199,8 +203,12 @@ export function App() {
 
   useLayoutEffect(() => {
     publish({ fallback: null, latencyMs: 0, lastModel: '', backend: '' })
+    const navigated = shownTool.current !== (tool?.id ?? '')
+    shownTool.current = tool?.id ?? ''
     if (tool) {
+      openedTool.current = tool.id
       window.scrollTo({ top: 0, behavior: 'instant' })
+      if (navigated) toolTop.current?.focus({ preventScroll: true })
       return
     }
     if (revealOnReturn.current) {
@@ -208,17 +216,21 @@ export function App() {
       revealResults()
       return
     }
-    if (previous.current) {
-      const { y, href } = previous.current
-      previous.current = null
-      window.scrollTo({ top: y, behavior: 'instant' })
-      document.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)?.focus({ preventScroll: true })
-    }
+    const origin = previous.current
+    previous.current = null
+    if (origin) window.scrollTo({ top: origin.y, behavior: 'instant' })
+    if (!navigated) return
+    const links = document.querySelectorAll<HTMLAnchorElement>(`main a[href="${origin?.href ?? `#/t/${openedTool.current}`}"]`)
+    const target = links[origin?.index ?? links.length - 1] ?? results.current
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }, [tool])
 
   function markTool(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    previous.current = { y: window.scrollY, href: event.currentTarget.hash }
+    const { hash: href } = event.currentTarget
+    const index = [...document.querySelectorAll(`main a[href="${href}"]`)].indexOf(event.currentTarget)
+    previous.current = { y: window.scrollY, href, index }
   }
 
   function showAreas() {
@@ -295,9 +307,10 @@ export function App() {
       </dialog>
 
       <main className="min-w-0">
-        <header ref={header} className="sticky top-0 z-20 flex items-center gap-2 border-b border-ink bg-paper px-4 py-2 lg:px-8">
+        <header ref={header} className="sticky top-0 z-20 flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap border-b border-ink bg-paper px-4 py-2 lg:px-8">
+          <div className="mr-auto sm:mr-1 lg:hidden">{home}</div>
           <button ref={menuTrigger} type="button" className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 text-sm lg:hidden" onClick={showAreas} aria-haspopup="dialog" aria-controls="area-menu" aria-expanded={menuOpen}><Menu size={18} aria-hidden="true" /> Áreas</button>
-          <div className="relative min-w-0 flex-1 sm:max-w-md">
+          <div className="relative min-w-0 flex-1 max-sm:order-last max-sm:basis-full sm:max-w-md">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
             <input
               ref={search}
@@ -309,14 +322,14 @@ export function App() {
               onChange={(e) => updateQuery(e.target.value)}
             />
           </div>
-          <div className="ml-auto">
+          <div className="sm:ml-auto">
             <ModelCacheManager />
           </div>
         </header>
 
-        <div className="mx-auto max-w-7xl px-4 pt-2 pb-4 sm:pt-4 lg:px-8 lg:pt-4 lg:pb-8">
+        <div className={`mx-auto max-w-7xl px-4 pb-4 sm:pt-4 lg:px-8 lg:pt-4 lg:pb-8 ${tool ? 'pt-0' : 'pt-2'}`}>
           {tool ? (
-            <>
+            <div ref={toolTop} tabIndex={-1} className="outline-none">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <a href="#" className="inline-flex min-h-11 min-w-11 items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={14} aria-hidden="true" /> <span className="max-sm:sr-only">Volver al catálogo</span></a>
                 {tool.kind !== 'chat' && <TelemetryBar />}
@@ -337,12 +350,12 @@ export function App() {
                   </ul>
                 </nav>
               )}
-            </>
+            </div>
           ) : (
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <div className="flex flex-wrap items-baseline gap-x-3">
-                  <h1 ref={results} className="text-2xl font-semibold tracking-tight">{area === 'all' ? 'Catálogo' : activeArea.name}</h1>
+                  <h1 ref={results} tabIndex={-1} className="scroll-mt-32 text-2xl font-semibold tracking-tight">{area === 'all' ? 'Catálogo' : activeArea.name}</h1>
                   <p aria-live="polite" aria-atomic="true" className="label">
                     {visible.length} {visible.length === 1 ? 'herramienta' : 'herramientas'}{area === 'all' && !hasQuery && kind === 'all' && ` en ${AREAS.length} áreas`}
                   </p>

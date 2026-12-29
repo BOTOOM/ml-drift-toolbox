@@ -73,7 +73,7 @@ export const Field = ({ label, children }: { label: string; children: ReactNode 
   </label>
 )
 
-export const inputClass = 'rounded-sm border border-line bg-panel px-2.5 py-1.5 text-sm text-ink focus:border-ink'
+export const inputClass = 'rounded-sm border border-line bg-panel px-2.5 py-1.5 text-sm text-ink placeholder:text-muted focus:border-ink'
 
 export const fileLabelFocus = 'relative focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink'
 
