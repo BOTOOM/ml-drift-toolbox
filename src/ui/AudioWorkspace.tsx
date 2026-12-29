@@ -154,7 +154,6 @@ export function AudioWorkspace({ task, diarize = false, sample, examples }: { ta
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-3">
-        <Steps steps={[sample ? 'Usa el ejemplo, sube un audio o graba' : 'Sube un audio o graba', task === 'sounds' ? 'Pulsa «Detectar sonidos»' : 'Pulsa «Transcribir»', 'Toca un tiempo para escucharlo']} />
         <div className="flex flex-wrap items-center gap-2">
           {list.map((ex) => (
             <Button
@@ -266,6 +265,7 @@ export function AudioWorkspace({ task, diarize = false, sample, examples }: { ta
             )}
           </Card>
         )}
+        <Steps steps={[sample ? 'Usa el ejemplo, sube un audio o graba' : 'Sube un audio o graba', task === 'sounds' ? 'Pulsa «Detectar sonidos»' : 'Pulsa «Transcribir»', 'Toca un tiempo para escucharlo']} />
       </div>
 
       <div className="space-y-3">

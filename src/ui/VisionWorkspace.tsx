@@ -629,28 +629,23 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-3">
-        <Steps steps={guideFor(task)} />
         {photoSamples && (
-          <div className="space-y-2 border-b border-line pb-3">
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Fotos de ejemplo">
-              <span className="label mr-1">Fotos de ejemplo</span>
-              {photoSamples.map((id) => {
-                const photo = PHOTO_SAMPLES[id]
-                const selected = source?.kind === 'image' && source.photoSample?.id === id
-                return <Button key={id} variant={selected ? 'active' : 'ghost'} aria-pressed={selected} onClick={() => open(photoSource(photo))}>{photo.label}</Button>
-              })}
-              {examples.filter((example) => example.kind === 'video').map((example) => (
-                <Button key={example.id} variant={activeExample?.id === example.id ? 'active' : 'ghost'} aria-pressed={activeExample?.id === example.id} onClick={() => void openExample(example)}>{example.label}</Button>
-              ))}
-            </div>
-            {source?.kind === 'image' && source.photoSample && <p className="text-sm text-muted"><strong className="text-ink">Sobre el ejemplo:</strong> {source.photoSample.note}</p>}
+          <div className="flex gap-2 overflow-x-auto *:shrink-0 sm:flex-wrap sm:items-center" role="group" aria-label="Fotos de ejemplo">
+            <span className="label mr-1 max-sm:sr-only">Fotos de ejemplo</span>
+            {photoSamples.map((id) => {
+              const photo = PHOTO_SAMPLES[id]
+              const selected = source?.kind === 'image' && source.photoSample?.id === id
+              return <Button key={id} variant={selected ? 'active' : 'ghost'} aria-pressed={selected} onClick={() => open(photoSource(photo))}>{photo.label}</Button>
+            })}
+            {examples.filter((example) => example.kind === 'video').map((example) => (
+              <Button key={example.id} variant={activeExample?.id === example.id ? 'active' : 'ghost'} aria-pressed={activeExample?.id === example.id} onClick={() => void openExample(example)}>{example.label}</Button>
+            ))}
           </div>
         )}
-        {task.type === 'exemplar' && <p className="text-sm text-muted">Rodea un solo objeto: el conteo empieza al soltar. Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
         <div className="flex flex-wrap items-center gap-2">
           {!photoSamples && (examples.length > 1 ? (
             <label className="flex flex-wrap items-center gap-2 text-sm">
-              <Sparkles size={16} aria-hidden="true" /> Ejemplo
+              <Sparkles size={16} aria-hidden="true" className="max-sm:hidden" /> <span className="max-sm:sr-only">Ejemplo</span>
               <select
                 className={`${inputClass} min-h-10`}
                 value={activeExample?.id ?? ''}
@@ -663,9 +658,9 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
                 {examples.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select>
             </label>
-          ) : <Button onClick={() => void openExample(examples[0])}><Sparkles size={16} /> Usar ejemplo</Button>)}
+          ) : <Button onClick={() => void openExample(examples[0])}><Sparkles size={16} className="max-sm:hidden" /> <span><span className="max-sm:sr-only">Usar </span><span className="max-sm:capitalize">ejemplo</span></span></Button>)}
           <label className={`${fileLabelFocus} ${fileButtonClass}`}>
-            <ImagePlus size={16} /> Subir foto o video
+            <ImagePlus size={16} className="max-sm:hidden" /> <span>Subir<span className="max-sm:sr-only"> foto o video</span></span>
             <input
               type="file"
               accept="image/*,video/*"
@@ -682,8 +677,8 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
               <Button onClick={() => open(null)}><Camera size={16} /> Apagar cámara</Button>
               <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>
             </>
-          ) : <Button onClick={startCamera}><Camera size={16} /> Cámara en vivo</Button>}
-          {task.type !== 'measure' && <div className="flex w-full gap-2 *:flex-1 sm:ml-auto sm:w-auto sm:*:min-w-40">
+          ) : <Button onClick={startCamera}><Camera size={16} className="max-sm:hidden" /> <span>Cámara<span className="max-sm:sr-only"> en vivo</span></span></Button>}
+          {task.type !== 'measure' && <div className="flex grow gap-2 *:flex-1 sm:ml-auto sm:grow-0 sm:*:min-w-40">
             {running ? (
               <Button variant="primary" onClick={stopAnalysis}>
                 {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener análisis
@@ -698,7 +693,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
         {stoppedWhileLoading && <p role="status" className="border-l-2 border-ink bg-panel p-3 text-sm">Análisis detenido. La carga del modelo continúa en segundo plano.</p>}
         {error && <p role="alert" className="border-l-2 border-danger bg-panel p-3 text-sm text-danger">{error}</p>}
         <div className="bg-screen">
-        <div className="flex items-center justify-between gap-3 border-b border-white/15 px-3 py-1.5 font-mono text-[11px] tracking-wider text-white/60 uppercase">
+        <div className="flex items-center justify-between gap-3 border-b border-white/15 px-3 py-1.5 font-mono text-[11px] tracking-wider text-white/60 uppercase max-sm:hidden">
           <span>{source?.kind === 'camera' ? 'Cámara en vivo' : source?.kind === 'video' ? 'Video' : 'Imagen'}</span>
           <span className="tabular-nums">{ready ? `${size.width} × ${size.height}` : 'cargando'}</span>
         </div>
@@ -754,6 +749,9 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
             </div>
           </div>
         )}
+        {source?.kind === 'image' && source.photoSample && <p className="text-sm text-muted"><strong className="text-ink">Sobre el ejemplo:</strong> {source.photoSample.note}</p>}
+        {task.type === 'exemplar' && <p className="text-sm text-muted">Rodea un solo objeto: el conteo empieza al soltar. Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
+        <Steps steps={guideFor(task)} />
       </div>
 
       <div className="space-y-3">
