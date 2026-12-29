@@ -1,5 +1,5 @@
 import { Paperclip, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createChat, formatLlmError, type Chat } from '../engines/llm'
 import { LLMS } from '../engines/models'
 import { subscribe, telemetry } from '../engines/runtime'
@@ -15,7 +15,12 @@ interface ChatMessage {
   stopped?: boolean
 }
 
-export function ChatWorkspace({ system, starters, translator }: { system: string; starters: string[]; translator?: boolean }) {
+export function ChatWorkspace({ system, starters, translator, draftReference }: {
+  system: string
+  starters: string[]
+  translator?: boolean
+  draftReference?: ReactNode
+}) {
   const [modelId, setModelId] = useState(LLMS[0].id)
   const [custom, setCustom] = useState<File | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -28,6 +33,8 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
   const chat = useRef<Chat | null>(null)
   const pending = useRef<AbortController | null>(null)
   const end = useRef<HTMLDivElement>(null)
+  const conversation = useRef<HTMLDivElement>(null)
+  const hasReference = !!draftReference
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const model = LLMS.find((m) => m.id === modelId)!
   const progress = useDownloadProgress()
@@ -45,8 +52,13 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
     reset()
   }, [])
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest' })
-  }, [messages])
+    if (hasReference) conversation.current?.scrollIntoView({ block: 'start' })
+  }, [hasReference, messages.length])
+  useEffect(() => {
+    const scroller = end.current?.parentElement
+    if (hasReference && scroller) scroller.scrollTop = messages.length ? scroller.scrollHeight : 0
+    else end.current?.scrollIntoView({ block: 'nearest' })
+  }, [hasReference, messages])
 
   async function send(text: string, isRetry = false) {
     const clean = text.trim()
@@ -189,7 +201,8 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
           </div>
         </Card>
       </div>
-      <div className="flex min-h-[60vh] flex-col rounded-2xl border border-slate-800 bg-slate-900/60 xl:col-start-1 xl:row-start-1">
+      <div ref={conversation} className={`flex ${hasReference ? 'h-[min(100dvh-9rem,48rem)] min-h-[26rem] scroll-mt-30 lg:scroll-mt-20' : 'min-h-[60vh]'} flex-col rounded-2xl border border-slate-800 bg-slate-900/60 xl:col-start-1 xl:row-start-1`}>
+        {draftReference}
         {translator && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5 text-sm">
             <span className="text-slate-400">Cada traducción se ejecuta de forma independiente.</span>
@@ -236,6 +249,9 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                       : 'bg-slate-800 text-slate-200'
                 }`}
               >
+                {draftReference && m.role === 'assistant' && !m.stopped && (
+                  <p className="mb-1 text-xs font-semibold uppercase tracking-wide">Borrador del modelo</p>
+                )}
                 {m.text || (isPending ? (
                   <div className="space-y-1.5">
                     <span role="status" className="text-slate-300">
@@ -251,7 +267,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                 ) : null)}
                 {canCopy && (
                   <div className="mt-2 flex justify-end">
-                    <CopyButton text={m.text} className="px-2.5 py-1 text-xs" />
+                    <CopyButton text={m.text} label={draftReference ? 'Copiar borrador' : 'Copiar'} className="px-2.5 py-1 text-xs" />
                   </div>
                 )}
               </div>

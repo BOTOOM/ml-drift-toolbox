@@ -24,6 +24,8 @@ Abre la herramienta y pulsa **Analizar** sobre la muestra. En los chats, elige u
 **Secuencia de entregas**, **Plan de riego por sectores** y **Lista de tomas** incluyen tres calculadoras
 editables por herramienta. Funcionan sin WebGPU, descarga de modelos ni chat. Cambia un dato para recalcular,
 copia el plan o abre el asistente opcional para redactar con esos resultados.
+En entregas, consulta el horario del plan local encima de los mensajes: el borrador del modelo puede confundir
+las horas. Editar los datos, restablecerlos o cambiar de ejemplo cierra el chat y descarta su historial.
 
 - Entregas: los 80 minutos de viaje y descarga exigen salir a las 07:40 para terminar a las 09:00.
 - Riego: con 300 L para tres bancales de 5 m² a 10 L/min, cada uno recibe 100 L en 10 minutos.
