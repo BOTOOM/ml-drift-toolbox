@@ -1,7 +1,36 @@
 import type { ModelId } from '../engines/models'
+import type { Worksheet } from '../lib/worksheets'
+import { professionalExamples } from './professionalExamples'
 import { CLASS } from '../lib/labels'
 
-export type Sample = 'gente' | 'obra' | 'ladrillos' | 'perro' | 'persona' | 'planta' | 'grieta' | 'comida' | 'trafico' | 'documento' | 'conversacion'
+export type Sample =
+  | 'gente'
+  | 'obra'
+  | 'ladrillos'
+  | 'perro'
+  | 'persona'
+  | 'planta'
+  | 'grieta'
+  | 'comida'
+  | 'trafico'
+  | 'documento'
+  | 'conversacion'
+  | 'portada'
+  | 'ganado'
+  | 'semillero'
+  | 'siembra'
+  | 'bultos'
+  | 'guia'
+  | 'inventario'
+  | 'lectura'
+  | 'historia'
+
+export interface ChatExample {
+  label: string
+  description: string
+  prompt: string
+  target?: string
+}
 
 export interface PromptPreset {
   label: string
@@ -20,8 +49,9 @@ export type VisionTask =
   | { type: 'people-mask'; effect: 'blur' | 'replace' | 'stats' }
   | { type: 'street' }
   | { type: 'pose'; mode: 'ergonomia' | 'caida' | 'repeticiones' }
-  | { type: 'face'; effect: 'blur' | 'count' }
-  | { type: 'ocr'; post: 'text' | 'total' | 'plate' }
+  | { type: 'face'; effect: 'blur' | 'count' | 'thirds' }
+  | { type: 'pixels'; mode: 'exposure' | 'palette' | 'seedlings' }
+  | { type: 'ocr'; post: 'text' | 'total' | 'plate' | Worksheet }
 
 export type ToolKind =
   | { kind: 'vision'; task: VisionTask; sample: Sample }
@@ -37,6 +67,7 @@ export type Tool = ToolKind & {
 }
 
 export type AreaId = 'civil' | 'sst' | 'meca' | 'ambiente' | 'cocina' | 'legal' | 'lenguaje' | 'diaria'
+  | 'agro' | 'foto' | 'logistica' | 'educacion'
 
 export const AREAS: { id: AreaId; name: string; emoji: string }[] = [
   { id: 'civil', name: 'Ingeniería Civil', emoji: '🏗️' },
@@ -47,6 +78,10 @@ export const AREAS: { id: AreaId; name: string; emoji: string }[] = [
   { id: 'legal', name: 'Legal y Documentos', emoji: '⚖️' },
   { id: 'lenguaje', name: 'Audio y Lenguaje', emoji: '🎙️' },
   { id: 'diaria', name: 'Vida Diaria', emoji: '🏠' },
+  { id: 'agro', name: 'Agricultura y Ganadería', emoji: '🌱' },
+  { id: 'foto', name: 'Fotografía', emoji: '📷' },
+  { id: 'logistica', name: 'Logística', emoji: '📦' },
+  { id: 'educacion', name: 'Educación', emoji: '📚' },
 ]
 
 const p = (label: string, en: string): PromptPreset => ({ label, en })
@@ -56,14 +91,14 @@ const VEHICLES = [car, motorcycle, bus, truck, bicycle]
 const vision = (area: AreaId, id: string, title: string, description: string, sample: Sample, task: VisionTask, keywords?: string[]): Tool =>
   ({ area, id, title, description, kind: 'vision', sample, task, keywords })
 
-const chat = (area: AreaId, id: string, title: string, description: string, role: string, starters: string[], translator = false, keywords?: string[]): Tool => ({
+const chat = (area: AreaId, id: string, title: string, description: string, role: string, starters: string[] | ChatExample[], translator = false, keywords?: string[]): Tool => ({
   area,
   id,
   title,
   description,
   kind: 'chat',
   translator,
-  starters,
+  starters: starters.map((example) => typeof example === 'string' ? example : example.prompt),
   keywords,
   system: translator ? role : `${role} Responde en español, de forma clara y concreta. Si no estás seguro de un dato o norma, dilo.`,
 })
@@ -125,6 +160,40 @@ export const TOOLS: Tool[] = [
   vision('diaria', 'recibos', 'Lector de recibos', 'Lee un recibo y suma los valores encontrados.', 'documento', { type: 'ocr', post: 'total' }),
   vision('diaria', 'ejercicio', 'Contador de repeticiones', 'Cuenta sentadillas con la cámara o un video.', 'gente', { type: 'pose', mode: 'repeticiones' }),
   vision('diaria', 'personas', 'Contador de rostros', 'Cuántas caras hay en la foto del grupo.', 'gente', { type: 'face', effect: 'count' }),
+
+  vision('agro', 'semillero', 'Plántulas en bandeja', 'Fotografía el semillero desde arriba para contar grupos de hojas verdes separados y medir su cobertura.', 'semillero', { type: 'pixels', mode: 'seedlings' }, ['brotes', 'vivero']),
+  vision('agro', 'germinacion', 'Tasa de germinación', 'Lee un registro con «Total: 120» y «Brotes: 96» en líneas separadas y calcula el porcentaje germinado.', 'siembra', { type: 'ocr', post: 'germination' }, ['semillas', 'siembra', 'OCR']),
+  vision('agro', 'ganado', 'Recuento de ganado', 'Cuenta vacas, ovejas y caballos visibles por especie en cada fotograma. No suma animales entre tomas.', 'ganado', { type: 'detect', classes: [CLASS.cow, CLASS.sheep, CLASS.horse] }, ['bovinos', 'ovinos']),
+  vision('agro', 'floracion', 'Mapa de floración', 'Resalta zonas con flores, pétalos u hojas. Compara el área visible, no el número de flores.', 'planta', { type: 'prompt', prompts: [p('Flor', 'a flower'), p('Pétalos', 'yellow petals'), p('Hojas', 'green leaves')] }),
+  chat('agro', 'riego', 'Plan de riego por sectores', 'Reparte el agua entre bancales, programa turnos y registra consumos con tus propios datos.',
+    'Ayuda a comunicar el plan de riego. No inventes necesidades del cultivo, lluvia ni mediciones.',
+    professionalExamples.riego),
+
+  vision('foto', 'exposicion', 'Avisos de exposición', 'Localiza luces casi blancas y sombras casi negras y mide qué parte de la imagen ocupan.', 'persona', { type: 'pixels', mode: 'exposure' }, ['clipping', 'contraste']),
+  vision('foto', 'paleta', 'Paleta de color', 'Extrae hasta cinco tonos dominantes, con sus códigos HEX y el porcentaje de cada grupo.', 'planta', { type: 'pixels', mode: 'palette' }, ['RGB', 'diseño']),
+  vision('foto', 'tercios', 'Regla de los tercios', 'Compara el centro de cada rostro con el cruce más cercano de la cuadrícula de composición.', 'persona', { type: 'face', effect: 'thirds' }, ['retrato', 'encuadre']),
+  vision('foto', 'espacio-titulo', 'Espacio para titulares', 'Mide cuánto ocupa la persona en cada lateral del retrato para decidir dónde poner texto.', 'portada', { type: 'people-mask', effect: 'stats' }, ['portada', 'silueta', 'espacio negativo']),
+  chat('foto', 'lista-tomas', 'Lista de tomas', 'Reserva la preparación y distribuye el tiempo de la sesión entre las tomas individuales y de conjunto.',
+    'Propón luz, encuadre y orden para las tomas del plan. No añadas tomas ni alteres sus tiempos.',
+    professionalExamples['lista-tomas']),
+
+  vision('logistica', 'bultos', 'Conteo de cajas por patrón', 'Marca una caja completa para localizar las iguales en una vista cenital y calcular su costo conjunto.', 'bultos', { type: 'exemplar', unit: 'cajas' }, ['paquetes', 'almacén']),
+  vision('logistica', 'peso-volumetrico', 'Peso volumétrico', 'Lee dimensiones en cm y peso en kg de una guía. Compara el peso real con el volumétrico usando el divisor 5000.', 'guia', { type: 'ocr', post: 'shipping' }, ['envíos', 'flete', 'OCR']),
+  vision('logistica', 'inventario', 'Inventario por referencia', 'Suma cantidades repetidas y cuenta referencias en listas impresas con una fila «SKU 103: 24» por registro.', 'inventario', { type: 'ocr', post: 'inventory' }, ['bodega', 'existencias', 'OCR']),
+  vision('logistica', 'flota', 'Paso de vehículos pesados', 'Traza una línea en el video de acceso y exporta los cruces de camiones y buses por sentido.', 'trafico', { type: 'detect', classes: [truck, bus], line: true }, ['flota', 'CSV', 'despacho']),
+  chat('logistica', 'despachos', 'Secuencia de entregas', 'Calcula la hora de salida, compara ventanas de recepción y mide la puntualidad de las entregas.',
+    'Ayuda a comunicar el plan de reparto o el informe de puntualidad. No inventes distancias, tráfico ni horarios.',
+    professionalExamples.despachos),
+
+  vision('educacion', 'tiempo-lectura', 'Tiempo de lectura en clase', 'Cuenta palabras de una página impresa y estima la duración a dos ritmos de lectura.', 'lectura', { type: 'ocr', post: 'reading' }, ['docencia', 'OCR']),
+  vision('educacion', 'completar', 'Ejercicio de palabras faltantes', 'Convierte una lectura impresa en una ficha con huecos por línea. Descarga el ejercicio y la clave docente por separado.', 'lectura', { type: 'ocr', post: 'cloze' }, ['vocabulario', 'cloze', 'OCR']),
+  vision('educacion', 'cronologia', 'Línea de tiempo', 'Ordena apuntes impresos con un año de cuatro cifras al inicio de cada fila y calcula el intervalo entre extremos.', 'historia', { type: 'ocr', post: 'timeline' }, ['fechas', 'historia', 'OCR']),
+  chat('educacion', 'rubrica', 'Rúbrica para proyectos', 'Edita criterios y niveles de logro para el trabajo del estudiante. Revisa y exporta tu rúbrica.',
+    'Ayuda a precisar descriptores observables del trabajo del estudiante, no del docente. No asignes notas ni evalúes personas reales.',
+    professionalExamples.rubrica),
+  chat('educacion', 'repaso', 'Tarjetas de repaso', 'Escribe preguntas y respuestas, practica con la respuesta oculta y exporta tus tarjetas.',
+    'Ayuda a revisar la claridad de preguntas y respuestas. Usa solo el material suministrado, sin inventar información.',
+    professionalExamples.repaso),
 ]
 
 export const toolModels = (tool: Tool): ModelId[] => {
@@ -135,7 +204,7 @@ export const toolModels = (tool: Tool): ModelId[] => {
   }
   const models: Record<VisionTask['type'], ModelId[]> = {
     detect: ['yolox'], prompt: ['clipseg'], exemplar: [], measure: [], depth: ['depth'], classify: ['classifier'],
-    plant: ['plant'], 'people-mask': ['selfie'], street: ['street'], pose: ['yolox', 'pose'], face: ['face'], ocr: ['ocr'],
+    plant: ['plant'], 'people-mask': ['selfie'], street: ['street'], pose: ['yolox', 'pose'], face: ['face'], ocr: ['ocr'], pixels: [],
   }
   return models[tool.task.type]
 }
