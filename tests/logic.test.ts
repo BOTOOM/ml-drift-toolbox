@@ -4,6 +4,7 @@ import { ClipTokenizer, float16ToFloat32 } from '../src/lib/clipTokenizer'
 import { ctcDecode, textRegions } from '../src/lib/ctc'
 import { kaldiFbank, whisperMel } from '../src/lib/dsp'
 import { correctExemplarMatch, NO_CORRECTIONS, summarizeExemplarCount } from '../src/lib/exemplarCorrections'
+import { canDragExemplar, isExemplarBox, isExemplarDrag } from '../src/lib/exemplarSelection'
 import { clampPoint, crossing, iou, isSelfIntersecting, nms, placeLabel, pointInPolygon } from '../src/lib/geometry'
 import { CLASS } from '../src/lib/labels'
 import { findRegions } from '../src/lib/regions'
@@ -63,6 +64,21 @@ describe('measurement readings', () => {
 })
 
 describe('counting', () => {
+  it('allows direct mouse selection but reserves unarmed touch for scrolling or taps', () => {
+    expect(canDragExemplar('mouse', false)).toBe(true)
+    expect(canDragExemplar('touch', false)).toBe(false)
+    expect(canDragExemplar('touch', true)).toBe(true)
+  })
+
+  it('distinguishes a drag from a tap and rejects collapsed selections', () => {
+    const start = { x: 20, y: 30 }
+    expect(isExemplarDrag(start, start)).toBe(false)
+    expect(isExemplarDrag(start, { x: 22, y: 31 })).toBe(false)
+    expect(isExemplarDrag(start, { x: 24, y: 30 })).toBe(true)
+    expect(isExemplarBox([start, { x: 20, y: 60 }])).toBe(false)
+    expect(isExemplarBox([start, { x: 28, y: 38 }])).toBe(true)
+  })
+
   it('removes individual automatic matches and adds or removes manual marks', () => {
     const matches = [{ x: 0, y: 0, w: 20, h: 20 }, { x: 10, y: 0, w: 20, h: 20 }]
     const removed = correctExemplarMatch(matches, NO_CORRECTIONS, { x: 18, y: 10 }, 2)

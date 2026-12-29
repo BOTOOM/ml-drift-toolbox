@@ -4,6 +4,7 @@ import { PROMPT_REQUIRED } from '../engines/clipseg'
 import { nextFrame } from '../engines/runtime'
 import { formatMeasuredArea, formatMeasuredDistance, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, polygonArea } from '../lib/analysis'
 import { correctExemplarMatch, manualMarkRadius, NO_CORRECTIONS, summarizeExemplarCount, type ExemplarCorrections } from '../lib/exemplarCorrections'
+import { canDragExemplar, isExemplarBox, isExemplarDrag } from '../lib/exemplarSelection'
 import { clampPoint, distance, isSelfIntersecting, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
 import { COCO } from '../lib/labels'
@@ -71,7 +72,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
     color: '#16a34a',
   })
   const [result, setResult] = useState<Result | null>(null)
-  const [selectingExemplar, setSelectingExemplar] = useState(true)
+  const [touchSelectionArmed, setTouchSelectionArmed] = useState(false)
   const [correctionHistory, setCorrectionHistory] = useState<ExemplarCorrections[]>([])
   const [status, setStatus] = useState('')
   const [stoppedWhileLoading, setStoppedWhileLoading] = useState(false)
@@ -97,6 +98,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   const previewRef = useRef(true)
   const dragRef = useRef<Point | null>(null)
   const tapRef = useRef<(Point & { pointerId: number }) | null>(null)
+  const exemplarDragRef = useRef<{ pointerId: number; start: Point; client: Point; draft: boolean } | null>(null)
   const [distancePoints, setDistancePoints] = useState<Point[]>([])
   const [areaPoints, setAreaPoints] = useState<Point[]>([])
   const [reference, setReference] = useState<Point[]>([])
@@ -108,7 +110,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   const photoExemplar = task.type === 'exemplar' && source?.kind === 'image'
   const automaticMatches = photoExemplar ? result?.exemplarMatches : undefined
   const corrections = correctionHistory.at(-1) ?? NO_CORRECTIONS
-  const correcting = automaticMatches !== undefined && !selectingExemplar
+  const correcting = automaticMatches !== undefined && !touchSelectionArmed
   const scale = measurementScale(reference, referenceMeters)
   const points = mode === 'area' ? areaPoints : mode === 'distance' ? distancePoints : reference
   settingsRef.current = settings
@@ -170,7 +172,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   }, [])
 
   const resetExemplarReview = useCallback(() => {
-    setSelectingExemplar(true)
+    setTouchSelectionArmed(false)
     setCorrectionHistory([])
   }, [])
 
@@ -187,6 +189,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
     marksRef.current = defaultMarks(0, 0)
     dragRef.current = null
     tapRef.current = null
+    exemplarDragRef.current = null
     setResult(null)
     resetExemplarReview()
     setProgress(null)
@@ -342,13 +345,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
     canvas.height = out.height
     context(canvas).drawImage(out, 0, 0)
     reportedEventsRef.current = session.events.length
-    if (photoExemplar && next.exemplarMatches) setSelectingExemplar(false)
     setResult(next)
   }
 
   async function run() {
     if (!source || !readyRef.current || runRef.current || task.type === 'measure') return
-    if (source.kind === 'image' && dragRef.current) return
+    if (source.kind === 'image' && (dragRef.current || exemplarDragRef.current)) return
     if (task.type === 'prompt' && !settingsRef.current.prompt.trim()) return
     if (task.type === 'detect' && task.zone === 'capacity' && !isValidCapacity(settingsRef.current.capacity)) return
     const video = videoRef.current!
@@ -476,11 +478,33 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
     return clampPoint({ x: ((e.clientX - r.left) / r.width) * width, y: ((e.clientY - r.top) / r.height) * height }, width, height)
   }
 
-  const needsDrag = (task.type === 'exemplar' && !correcting) || (task.type === 'detect' && (task.line || task.zone === 'inside'))
+  const needsDrag = task.type === 'exemplar' || (task.type === 'detect' && (task.line || task.zone === 'inside'))
   const tapMode = task.type === 'measure' || task.type === 'depth' || correcting
+  const scrollOnCanvas = photoExemplar ? !touchSelectionArmed : tapMode
+
+  const showExemplar = useCallback((draft?: [Point, Point]) => {
+    show(draft)
+    if (!draft && automaticMatches && canvasRef.current) {
+      drawExemplarMarks(context(canvasRef.current), automaticMatches, corrections)
+    }
+  }, [show, automaticMatches, corrections])
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
     if (!readyRef.current || (countLine && runRef.current)) return
+    if (photoExemplar) {
+      if (!e.isPrimary || e.button !== 0 || runRef.current || exemplarDragRef.current) return
+      if (canDragExemplar(e.pointerType, touchSelectionArmed)) {
+        exemplarDragRef.current = {
+          pointerId: e.pointerId,
+          start: toImage(e),
+          client: { x: e.clientX, y: e.clientY },
+          draft: false,
+        }
+        e.currentTarget.setPointerCapture(e.pointerId)
+        return
+      }
+      if (!correcting) return
+    }
     if (tapMode && e.isPrimary && e.button === 0) {
       tapRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
       return
@@ -491,10 +515,6 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
       e.currentTarget.setPointerCapture(e.pointerId)
       if (source?.kind === 'image' && !countLine) {
         if (runRef.current) stop()
-        if (task.type === 'exemplar') {
-          marksRef.current.exemplar = null
-          resetExemplarReview()
-        }
         setError('')
         setResult(null)
         show(selectionBox(p, p))
@@ -524,6 +544,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   }
 
   function onPointerMove(e: PointerEvent<HTMLCanvasElement>) {
+    const exemplarDrag = exemplarDragRef.current
+    if (exemplarDrag?.pointerId === e.pointerId) {
+      if (exemplarDrag.draft || isExemplarDrag(exemplarDrag.client, { x: e.clientX, y: e.clientY })) {
+        exemplarDrag.draft = true
+        showExemplar(selectionBox(exemplarDrag.start, toImage(e)))
+      }
+      return
+    }
     const tap = tapRef.current
     if (tap?.pointerId === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_TOLERANCE) tapRef.current = null
     if (dragRef.current && source?.kind === 'image' && !countLine) {
@@ -533,12 +561,32 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
 
   function onPointerCancel(e: PointerEvent<HTMLCanvasElement>) {
     if (tapRef.current?.pointerId === e.pointerId) tapRef.current = null
+    const exemplarDrag = exemplarDragRef.current
+    if (exemplarDrag?.pointerId === e.pointerId) {
+      exemplarDragRef.current = null
+      setTouchSelectionArmed(false)
+      if (exemplarDrag.draft) showExemplar()
+      return
+    }
     const dragging = dragRef.current
     dragRef.current = null
     if (dragging && source?.kind === 'image' && !countLine) show()
   }
 
   function onPointerUp(e: PointerEvent<HTMLCanvasElement>) {
+    const exemplarDrag = exemplarDragRef.current
+    if (exemplarDrag?.pointerId === e.pointerId) {
+      exemplarDragRef.current = null
+      setTouchSelectionArmed(false)
+      const box = selectionBox(exemplarDrag.start, toImage(e))
+      const moved = isExemplarDrag(exemplarDrag.client, { x: e.clientX, y: e.clientY })
+      if (moved && isExemplarBox(box)) {
+        marksRef.current.exemplar = box
+        void run()
+      } else if (exemplarDrag.draft) showExemplar()
+      else if (!moved && correcting) placeTap(e)
+      return
+    }
     if (tapMode) {
       const tap = tapRef.current
       if (tap?.pointerId !== e.pointerId) return
@@ -633,12 +681,8 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   }
 
   useEffect(() => {
-    if (!automaticMatches || !canvasRef.current) return
-    const ctx = context(canvasRef.current)
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
-    ctx.drawImage(frameRef.current, 0, 0)
-    drawExemplarMarks(ctx, automaticMatches, corrections)
-  }, [automaticMatches, corrections])
+    if (photoExemplar && result) showExemplar()
+  }, [photoExemplar, result, showExemplar])
 
   const count = result?.stats[0]?.value
   const countSummary = typeof count === 'number' && task.type === 'exemplar'
@@ -760,24 +804,35 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerCancel}
-            className={`relative max-h-[68vh] w-full object-contain ${tapMode ? 'touch-pan-y' : 'touch-none'}`}
+            onLostPointerCapture={photoExemplar ? onPointerCancel : undefined}
+            className={`relative max-h-[68vh] w-full object-contain ${scrollOnCanvas ? 'touch-pan-y' : 'touch-none'}`}
             style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: (needsDrag && !(countLine && running)) || tapMode ? 'crosshair' : 'default' }}
           />
           {status && <div role="status" className="absolute bottom-3 left-3 rounded-lg bg-slate-950/85 px-3 py-1.5 text-xs text-cyan-200">{status}</div>}
         </div>
         {task.type === 'exemplar' && (
           <div className="space-y-2">
-            {automaticMatches && (
+            {photoExemplar && (
               <div className="flex flex-wrap gap-2">
-                <Button variant={!correcting ? 'active' : 'ghost'} aria-pressed={!correcting} onClick={() => setSelectingExemplar(true)}>Cambiar ejemplar</Button>
-                <Button variant={correcting ? 'active' : 'ghost'} aria-pressed={correcting} onClick={() => setSelectingExemplar(false)}>Corregir marcas</Button>
-                <Button disabled={!correctionHistory.length} onClick={() => setCorrectionHistory((history) => history.slice(0, -1))}>Deshacer corrección</Button>
-                <Button disabled={!correctionHistory.length} onClick={() => setCorrectionHistory([])}>Restaurar estimación</Button>
+                <Button variant={touchSelectionArmed ? 'active' : 'ghost'} disabled={!ready || running} onClick={() => setTouchSelectionArmed(!touchSelectionArmed)}>
+                  {touchSelectionArmed ? 'Cancelar selección' : marksRef.current.exemplar ? 'Cambiar ejemplar' : 'Rodear ejemplar'}
+                </Button>
+                {automaticMatches && (
+                  <>
+                    <Button variant={correcting ? 'active' : 'ghost'} aria-pressed={correcting} onClick={() => setTouchSelectionArmed(false)}>Corregir marcas</Button>
+                    <Button disabled={touchSelectionArmed || !correctionHistory.length} onClick={() => setCorrectionHistory((history) => history.slice(0, -1))}>Deshacer corrección</Button>
+                    <Button disabled={touchSelectionArmed || !correctionHistory.length} onClick={() => setCorrectionHistory([])}>Restaurar estimación</Button>
+                  </>
+                )}
               </div>
             )}
-            <p className="text-sm text-slate-300">{correcting
-              ? 'Toca un recuadro verde para quitar una coincidencia falsa. Toca un objeto sin marcar para añadir un punto azul; tócalo de nuevo para quitarlo.'
-              : 'Rodea un solo objeto: el conteo empieza al soltar. Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.'}</p>
+            <p className="text-sm text-slate-300">{touchSelectionArmed
+              ? 'Arrastra desde una esquina del ejemplar hasta la opuesta. Al soltar, la foto vuelve a permitir el desplazamiento.'
+              : photoExemplar
+                ? 'Con ratón, arrastra directamente sobre un objeto. En pantalla táctil, pulsa «Rodear ejemplar» o «Cambiar ejemplar» antes de arrastrar.'
+                : 'Rodea un solo objeto: el conteo empieza al soltar.'}</p>
+            {correcting && <p className="text-sm text-slate-300">Toca un recuadro verde para quitar una coincidencia falsa. Toca un objeto sin marcar para añadir un punto azul; tócalo de nuevo para quitarlo.</p>}
+            {!correcting && !touchSelectionArmed && <p className="text-sm text-slate-300">Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
           </div>
         )}
         {source?.kind === 'video' && (
