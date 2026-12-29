@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { MODELS, totalMb } from './engines/models'
 import { probeWebGpu, publish, subscribe, telemetry, type Accelerator } from './engines/runtime'
 import { hasPlanner } from './lib/planners'
+import { hasEducationEditor } from './lib/education'
 import { AREAS, searchTools, TOOLS, toolModels, type AreaId, type Tool } from './tools/catalog'
 import { AudioWorkspace } from './ui/AudioWorkspace'
 import { ChatWorkspace } from './ui/ChatWorkspace'
@@ -12,6 +13,7 @@ import { ModelCacheManager } from './ui/ModelCacheManager'
 import { PHOTO_SAMPLES, sampleUrl } from './ui/samples'
 import { VisionWorkspace } from './ui/VisionWorkspace'
 import { PlannerWorkspace } from './ui/PlannerWorkspace'
+import { EducationWorkspace } from './ui/EducationWorkspace'
 
 const useHash = () =>
   useSyncExternalStore(
@@ -135,7 +137,8 @@ function ToolRow({ tool, onOpen }: { tool: Tool; onOpen: (event: MouseEvent<HTML
       <p className="mt-1 flex-1 text-sm text-muted group-hover:text-panel/80">{tool.description}</p>
       <p className="label mt-4 flex items-center gap-1.5 group-hover:text-panel/70" title={models.map((m) => MODELS[m].name).join(' + ') || undefined}>
         <Icon size={13} aria-hidden="true" />
-        {hasPlanner(tool.id) ? 'Cálculo local · chat opcional' : <>{name} · {tool.kind === 'chat' ? 'modelo de lenguaje' : models.length ? `${size < 1 ? '<1' : size.toFixed(0)} MB` : 'sin descarga'}</>}
+        {hasEducationEditor(tool.id) ? 'Editor manual · chat opcional' :
+          hasPlanner(tool.id) ? 'Cálculo local · chat opcional' : <>{name} · {tool.kind === 'chat' ? 'modelo de lenguaje' : models.length ? `${size < 1 ? '<1' : size.toFixed(0)} MB` : 'sin descarga'}</>}
       </p>
     </a>
   )
@@ -415,6 +418,7 @@ export function App() {
 }
 
 function ToolView({ tool }: { tool: Tool }) {
+  if (tool.kind === 'chat' && hasEducationEditor(tool.id)) return <EducationWorkspace id={tool.id} tool={tool} />
   if (tool.kind === 'chat' && hasPlanner(tool.id)) return <PlannerWorkspace id={tool.id} tool={tool} />
   if (tool.kind === 'vision') return <VisionWorkspace toolId={tool.id} task={tool.task} sample={tool.sample} />
   if (tool.kind === 'audio') return <AudioWorkspace task={tool.task} diarize={tool.diarize} sample={tool.sample} examples={tool.examples} />

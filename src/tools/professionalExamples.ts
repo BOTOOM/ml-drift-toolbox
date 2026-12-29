@@ -55,35 +55,35 @@ export const professionalExamples = {
   rubrica: [
     {
       label: 'Exposición sobre el agua',
-      description: 'Tres niveles de logro para una presentación de primaria.',
-      prompt: 'Una clase de cuarto de primaria explicará el ciclo del agua en dos minutos con un dibujo. Crea una rúbrica en tabla con tres niveles de logro para secuencia de las etapas, uso del dibujo y claridad oral. Describe acciones observables con palabras que entienda la clase.',
+      description: 'Aclarar una acción observable al explicar el ciclo del agua.',
+      prompt: 'Un estudiante de cuarto explica el ciclo del agua con un dibujo. Reescribe «explica bien el ciclo» como una acción que pueda observar en su exposición. Sin valorar al profesor ni poner notas.',
     },
     {
       label: 'Puente de papel',
-      description: 'Criterios de diseño, prueba y documentación en secundaria.',
-      prompt: 'En secundaria cada equipo construye un puente de dos hojas de papel para salvar 20 cm y prueba cuántas monedas sostiene. Haz una rúbrica de cuatro criterios con tres niveles cada uno. Incluye cómo valorar el registro de pruebas y la explicación de una mejora aunque el puente falle.',
+      description: 'Revisar cómo describir la prueba de carga.',
+      prompt: 'Un equipo de secundaria construye un puente de papel de 20 cm. Mejora el descriptor «hace la prueba» para que indique cómo registra el equipo las monedas que resiste su puente.',
     },
     {
       label: 'Ensayo argumentativo',
-      description: 'Distinguir opinión, evidencia y contraargumentos.',
-      prompt: 'Prepara una rúbrica para un ensayo de 400 palabras sobre ampliar el transporte público. Distingue tres niveles para tesis, uso de evidencias y respuesta a un contraargumento. Añade un ejemplo breve de retroalimentación por criterio sin favorecer ninguna postura.',
+      description: 'Dar retroalimentación sobre el uso de evidencias.',
+      prompt: 'Un ensayo sobre ampliar el transporte público cita un dato pero no lo relaciona con su tesis. Redacta una pregunta que ayude al estudiante a explicar esa relación sin favorecer una postura.',
     },
   ],
   repaso: [
     {
       label: 'Cambios de estado',
-      description: 'Preguntas de ida y vuelta sobre evaporación y condensación.',
-      prompt: 'Crea cuatro tarjetas de repaso, dos sobre el nombre del proceso y dos sobre el cambio de estado. Apuntes: la evaporación transforma el agua líquida en vapor. La condensación transforma el vapor en agua líquida. Separa cada pregunta de su respuesta.',
+      description: 'Precisar una pregunta sobre la evaporación.',
+      prompt: 'En mi tarjeta «¿Qué pasa con el agua?», la respuesta es «Pasa de líquido a gas al evaporarse». Sugiere una pregunta más precisa sin revelar la respuesta.',
     },
     {
       label: 'Historia espacial',
-      description: 'Recordar años y sucesos sin añadir datos externos.',
-      prompt: 'Genera tres tarjetas para recordar las fechas de estos hitos: en 1957 se lanzó el Sputnik; en 1961 Yuri Gagarin viajó al espacio; en 1969 el Apolo 11 llegó a la Luna. Alterna preguntas que pidan un año con preguntas que pidan un suceso.',
+      description: 'Dar una pista sin revelar la fecha.',
+      prompt: 'Mi tarjeta pregunta «¿En qué año llegó el Apolo 11 a la Luna?». Fue en 1969, después del vuelo de Gagarin en 1961. Sugiere una pista basada en ese orden sin decir el año de la llegada.',
     },
     {
       label: 'Área de un rectángulo',
-      description: 'Repasar fórmula, unidades y un ejemplo resuelto.',
-      prompt: 'Haz tres tarjetas, una de fórmula, una de unidades y una de aplicación. Apuntes: el área de un rectángulo es base por altura. Al medir ambos lados en metros, el área queda en metros cuadrados. Un rectángulo de 3 m por 2 m tiene 6 m². Incluye la operación en el reverso de la última tarjeta.',
+      description: 'Explicar las unidades de una respuesta.',
+      prompt: 'Mi tarjeta pregunta por el área de un rectángulo de 3 m por 2 m. La respuesta es «3 m × 2 m = 6 m²». Explica en una frase por qué la unidad son metros cuadrados.',
     },
   ],
 } satisfies Record<string, ChatExample[]>
