@@ -4,6 +4,15 @@ import { context, makeCanvas } from '../lib/image'
 import type { Sample } from '../tools/catalog'
 
 const FILES: Record<Exclude<Sample, 'documento'>, string> = {
+  ganado: 'ganado.jpg',
+  portada: 'portada.jpg',
+  semillero: 'semillero.png',
+  siembra: 'siembra.png',
+  bultos: 'bultos.png',
+  guia: 'guia.png',
+  inventario: 'inventario.png',
+  lectura: 'lectura.png',
+  historia: 'historia.png',
   gente: 'gente.jpg',
   obra: 'obra.jpg',
   ladrillos: 'ladrillos.jpg',
