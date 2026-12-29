@@ -97,10 +97,17 @@ describe('OCR worksheets', () => {
     expect(worksheet('timeline', ['1957', '1990']).stats).toEqual([])
   })
 
-  it('times reading and preserves accents and punctuation in the answer key', () => {
+  it('times reading at two speeds', () => {
     expect(worksheet('reading', ['árbol '.repeat(101)]).stats.map((s) => s.value)).toEqual(['1:01', '0:41'])
-    expect(worksheet('cloze', ['El aire se enfría.', 'Hay nubes.']).text)
-      .toBe('El aire se (1) _____.\nHay (2) _____.\n\nClave:\n1. enfría\n2. nubes')
-    expect(worksheet('cloze', ['El sol.']).stats).toEqual([])
+  })
+
+  it('keeps the student exercise separate from the numbered teacher key', () => {
+    const result = worksheet('cloze', ['El aire se enfría.', 'El sol.', 'Hay nubes.'])
+    expect(result.text).toBe('El aire se (1) _____.\nEl sol.\nHay (2) _____.')
+    expect(result).toHaveProperty('answerKey', 'Clave:\n1. enfría\n2. nubes')
+    expect(result.items.join(' ')).not.toMatch(/enfría|nubes/)
+    const empty = worksheet('cloze', ['El sol.'])
+    expect(empty.stats).toEqual([])
+    expect(empty).not.toHaveProperty('answerKey')
   })
 })

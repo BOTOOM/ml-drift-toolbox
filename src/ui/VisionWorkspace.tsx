@@ -33,10 +33,20 @@ const defaultMarks = (w: number, h: number): Marks => ({
   exemplar: null,
 })
 
-const sampleSource = async (sample: Sample): Promise<Source> => ({
-  kind: sample === 'trafico' ? 'video' : 'image',
-  url: await sampleUrl(sample),
-})
+const sampleSource = async (sample: Sample): Promise<Source> => {
+  const url = await sampleUrl(sample)
+  if (sample === 'bultos') {
+    const photoSample: PhotoSample = {
+      id: sample,
+      label: 'Cajas en almacén',
+      note: 'Pulsa «Analizar» para contar las 10 cajas o dibuja otro recuadro para cambiar el patrón.',
+      url: () => url,
+      preset: { exemplar: [{ x: 35 / 800, y: 25 / 500 }, { x: 205 / 800, y: 165 / 500 }] },
+    }
+    return { kind: 'image', url, photoSample }
+  }
+  return { kind: sample === 'trafico' ? 'video' : 'image', url }
+}
 
 const photoSource = (photoSample: PhotoSample): Source => ({ kind: 'image', url: photoSample.url(), photoSample })
 
@@ -996,9 +1006,16 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
             {result.text !== undefined && (
               <>
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap border border-line bg-panel p-3 font-mono text-xs">{result.text || 'No se encontró texto.'}</pre>
-                <Button className="mt-2" onClick={() => download('texto.txt', result.text!)}>
-                  <Download size={14} /> Descargar texto
-                </Button>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button onClick={() => download(result.answerKey ? 'ejercicio.txt' : 'texto.txt', result.text!)}>
+                    <Download size={14} /> {result.answerKey ? 'Descargar ejercicio' : 'Descargar texto'}
+                  </Button>
+                  {result.answerKey && (
+                    <Button onClick={() => download('clave-docente.txt', result.answerKey!)}>
+                      <Download size={14} /> Descargar clave docente
+                    </Button>
+                  )}
+                </div>
               </>
             )}
           </Card>

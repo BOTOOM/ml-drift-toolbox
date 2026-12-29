@@ -32,6 +32,7 @@ export interface Result {
   items: string[]
   text?: string
   exemplarMatches?: Box[]
+  answerKey?: string
 }
 
 export interface FrameInfo {

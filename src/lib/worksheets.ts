@@ -85,8 +85,9 @@ export function worksheet(mode: Worksheet, rows: string[]) {
       })
       if (!answers.length) return invalid('Usa un texto con palabras de cinco letras o más.')
       stats.push({ label: 'espacios para completar', value: answers.length })
-      items.push('Descarga el ejercicio y separa la clave antes de compartirlo.', review)
-      return { stats, items, text: [...exercise, '', 'Clave:', ...answers.map((word, i) => `${i + 1}. ${word}`)].join('\n') }
+      items.push('Comparte solo el ejercicio con tus estudiantes. La clave se descarga por separado.', review)
+      const answerKey = ['Clave:', ...answers.map((word, i) => `${i + 1}. ${word}`)].join('\n')
+      return { stats, items, text: exercise.join('\n'), answerKey }
     }
     case 'timeline': {
       const events = rows.filter((row) => /^\d{4}(?!\d)\s*\S/.test(row)).sort((a, b) => Number(a.slice(0, 4)) - Number(b.slice(0, 4)))

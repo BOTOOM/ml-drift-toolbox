@@ -269,7 +269,7 @@ export const TOOLS: Tool[] = [
     professionalExamples.despachos),
 
   vision('educacion', 'tiempo-lectura', 'Tiempo de lectura en clase', 'Cuenta palabras de una página impresa y estima la duración a dos ritmos de lectura.', 'lectura', { type: 'ocr', post: 'reading' }, ['docencia', 'OCR']),
-  vision('educacion', 'completar', 'Ejercicio de palabras faltantes', 'Convierte una lectura impresa en una ficha descargable con huecos por línea y clave de respuestas.', 'lectura', { type: 'ocr', post: 'cloze' }, ['vocabulario', 'cloze', 'OCR']),
+  vision('educacion', 'completar', 'Ejercicio de palabras faltantes', 'Convierte una lectura impresa en una ficha con huecos por línea. Descarga el ejercicio y la clave docente por separado.', 'lectura', { type: 'ocr', post: 'cloze' }, ['vocabulario', 'cloze', 'OCR']),
   vision('educacion', 'cronologia', 'Línea de tiempo', 'Ordena apuntes impresos con un año de cuatro cifras al inicio de cada fila y calcula el intervalo entre extremos.', 'historia', { type: 'ocr', post: 'timeline' }, ['fechas', 'historia', 'OCR']),
   chat('educacion', 'rubrica', 'Rúbrica para proyectos', 'Define criterios observables y niveles de logro para explicar cómo se evaluará una actividad.',
     'Diseña rúbricas breves para docentes. Usa criterios observables, diferencia los niveles con ejemplos y no evalúes personas reales.',
