@@ -36,6 +36,11 @@ copia el plan o abre el asistente opcional para redactar con esos resultados.
 | Logística | Inventario: el SKU 103 suma 36 de las 64 unidades. Peso volumétrico: 60 × 40 × 30 cm ÷ 5000 = 14,4 kg. | Pulsa «Analizar» para contar las 10 cajas del ejemplo. Puedes cambiar el recuadro; en archivos propios marca una caja. |
 | Educación | Línea de tiempo: cuatro hechos entre 1957 y 1990. Palabras faltantes: descarga el ejercicio sin respuestas y la clave docente por separado. | Tiempo de lectura, rúbricas y tarjetas de repaso. |
 
+En **Rúbrica para proyectos** y **Tarjetas de repaso** puedes crear material en blanco o editar uno de tres
+ejemplos por herramienta, sin modelo. Prueba los tres niveles de la exposición sobre el ciclo del agua o practica
+con las cuatro tarjetas de cambios de estado. Descarga el TXT o CSV antes de salir: la edición no se guarda.
+El chat opcional solo recibe lo que escribas o pegues allí y no modifica el material.
+
 El reconocimiento de texto puede confundir dígitos u omitir filas. Usa una foto frontal y comprueba los datos.
 Para el peso volumétrico verifica el divisor del transportista. El semillero cuenta manchas verdes, no distingue
 plantas que se tocan. Semillero, exposición y paleta procesan los píxeles sin descargar modelos.

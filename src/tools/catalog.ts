@@ -188,11 +188,11 @@ export const TOOLS: Tool[] = [
   vision('educacion', 'tiempo-lectura', 'Tiempo de lectura en clase', 'Cuenta palabras de una página impresa y estima la duración a dos ritmos de lectura.', 'lectura', { type: 'ocr', post: 'reading' }, ['docencia', 'OCR']),
   vision('educacion', 'completar', 'Ejercicio de palabras faltantes', 'Convierte una lectura impresa en una ficha con huecos por línea. Descarga el ejercicio y la clave docente por separado.', 'lectura', { type: 'ocr', post: 'cloze' }, ['vocabulario', 'cloze', 'OCR']),
   vision('educacion', 'cronologia', 'Línea de tiempo', 'Ordena apuntes impresos con un año de cuatro cifras al inicio de cada fila y calcula el intervalo entre extremos.', 'historia', { type: 'ocr', post: 'timeline' }, ['fechas', 'historia', 'OCR']),
-  chat('educacion', 'rubrica', 'Rúbrica para proyectos', 'Define criterios observables y niveles de logro para explicar cómo se evaluará una actividad.',
-    'Diseña rúbricas breves para docentes. Usa criterios observables, diferencia los niveles con ejemplos y no evalúes personas reales.',
+  chat('educacion', 'rubrica', 'Rúbrica para proyectos', 'Edita criterios y niveles de logro para el trabajo del estudiante. Revisa y exporta tu rúbrica.',
+    'Ayuda a precisar descriptores observables del trabajo del estudiante, no del docente. No asignes notas ni evalúes personas reales.',
     professionalExamples.rubrica),
-  chat('educacion', 'repaso', 'Tarjetas de repaso', 'Transforma apuntes en preguntas y respuestas cortas para practicar sin consultar el texto.',
-    'Crea tarjetas numeradas con una pregunta en el anverso y una respuesta en el reverso. Usa solo el material suministrado, sin inventar información.',
+  chat('educacion', 'repaso', 'Tarjetas de repaso', 'Escribe preguntas y respuestas, practica con la respuesta oculta y exporta tus tarjetas.',
+    'Ayuda a revisar la claridad de preguntas y respuestas. Usa solo el material suministrado, sin inventar información.',
     professionalExamples.repaso),
 ]
 

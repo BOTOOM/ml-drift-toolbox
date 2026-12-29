@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { MODELS, totalMb } from './engines/models'
 import { probeWebGpu, publish, subscribe, telemetry, type Accelerator } from './engines/runtime'
 import { hasPlanner } from './lib/planners'
+import { hasEducationEditor } from './lib/education'
 import { AREAS, searchTools, TOOLS, toolModels, type AreaId, type Tool } from './tools/catalog'
 import { AudioWorkspace } from './ui/AudioWorkspace'
 import { ChatWorkspace } from './ui/ChatWorkspace'
@@ -10,6 +11,7 @@ import { inputClass } from './ui/common'
 import { ModelCacheManager } from './ui/ModelCacheManager'
 import { VisionWorkspace } from './ui/VisionWorkspace'
 import { PlannerWorkspace } from './ui/PlannerWorkspace'
+import { EducationWorkspace } from './ui/EducationWorkspace'
 
 const useHash = () =>
   useSyncExternalStore(
@@ -114,7 +116,8 @@ function ToolCard({ tool, onOpen }: { tool: Tool; onOpen: (event: MouseEvent<HTM
       <h4 className="mt-2 font-semibold text-slate-100 group-hover:text-cyan-200">{tool.title}</h4>
       <p className="mt-1 flex-1 text-sm text-slate-400">{tool.description}</p>
       <p className="mt-3 text-xs text-slate-400">
-        {hasPlanner(tool.id) ? 'Cálculo local · chat opcional' : tool.kind === 'chat' ? 'Modelo de lenguaje local' : models.length ? `${models.map((m) => MODELS[m].name).join(' + ')} · ${size.toFixed(0)} MB` : 'Sin descarga de modelo'}
+        {hasEducationEditor(tool.id) ? 'Editor manual · chat opcional' :
+          hasPlanner(tool.id) ? 'Cálculo local · chat opcional' : tool.kind === 'chat' ? 'Modelo de lenguaje local' : models.length ? `${models.map((m) => MODELS[m].name).join(' + ')} · ${size.toFixed(0)} MB` : 'Sin descarga de modelo'}
       </p>
     </a>
   )
@@ -316,6 +319,7 @@ export function App() {
 }
 
 function ToolView({ tool }: { tool: Tool }) {
+  if (tool.kind === 'chat' && hasEducationEditor(tool.id)) return <EducationWorkspace id={tool.id} tool={tool} />
   if (tool.kind === 'chat' && hasPlanner(tool.id)) return <PlannerWorkspace id={tool.id} tool={tool} />
   if (tool.kind === 'vision') return <VisionWorkspace task={tool.task} sample={tool.sample} />
   if (tool.kind === 'audio') return <AudioWorkspace task={tool.task} diarize={tool.diarize} sample={tool.sample} />
