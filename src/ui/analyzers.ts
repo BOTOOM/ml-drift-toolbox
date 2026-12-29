@@ -208,7 +208,8 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     session.analyze = async (frame, ctx, { settings, marks }) => {
       if (!marks.exemplar) return { stats: [], items: ['Arrastra un rectángulo alrededor de UN ejemplar para contarlos todos.'] }
       const [a, b] = marks.exemplar
-      const scale = Math.min(1, 640 / Math.max(frame.width, frame.height))
+      const searchWork = frame.width * frame.height * (b.x - a.x) * (b.y - a.y)
+      const scale = Math.min(1, 640 / Math.max(frame.width, frame.height), (60_000_000 / searchWork) ** 0.25)
       const small = makeCanvas(frame.width * scale, frame.height * scale)
       context(small).drawImage(frame, 0, 0, small.width, small.height)
       const image = gray(context(small).getImageData(0, 0, small.width, small.height).data, small.width, small.height)
@@ -220,7 +221,7 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       if (box.w < 6 || box.h < 6) return { stats: [], items: ['El ejemplar es muy pequeño.'] }
       const template = gray(context(small).getImageData(box.x, box.y, box.w, box.h).data, box.w, box.h)
       if (!hasTemplateDetail(template)) return { stats: [], items: ['El ejemplar tiene poco contraste. Amplía la selección para incluir bordes o textura.'] }
-      const matches = matchTemplate(image, template, settings.threshold, box.w * box.h > 300 ? 2 : 1)
+      const matches = matchTemplate(image, template, settings.threshold)
       matches.forEach((m, i) => drawBox(ctx, { x: m.x / sx, y: m.y / sy, w: m.w / sx, h: m.h / sy }, `${i + 1}`, '#a3e635'))
       return { stats: [{ label: 'coincidencias visuales estimadas', value: matches.length }], items: [`Posibles ${task.unit}; verifica las coincidencias antes de usar el conteo.`] }
     }

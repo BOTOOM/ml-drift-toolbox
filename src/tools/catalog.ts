@@ -1,7 +1,9 @@
 import type { ModelId } from '../engines/models'
 import { CLASS } from '../lib/labels'
+import type { PhotoSampleId } from '../ui/samples'
 
 export type Sample = 'gente' | 'obra' | 'ladrillos' | 'perro' | 'persona' | 'planta' | 'grieta' | 'comida' | 'trafico' | 'documento' | 'conversacion'
+export type VisionSample = Sample | readonly [PhotoSampleId, ...PhotoSampleId[]]
 
 export interface PromptPreset {
   label: string
@@ -24,7 +26,7 @@ export type VisionTask =
   | { type: 'ocr'; post: 'text' | 'total' | 'plate' }
 
 export type ToolKind =
-  | { kind: 'vision'; task: VisionTask; sample: Sample }
+  | { kind: 'vision'; task: VisionTask; sample: VisionSample }
   | { kind: 'audio'; task: 'transcribe' | 'sounds'; diarize?: boolean; sample?: Sample }
   | { kind: 'chat'; system: string; starters: string[]; translator?: boolean }
 
@@ -53,7 +55,7 @@ const p = (label: string, en: string): PromptPreset => ({ label, en })
 const { person, bicycle, car, motorcycle, bus, truck } = CLASS
 const VEHICLES = [car, motorcycle, bus, truck, bicycle]
 
-const vision = (area: AreaId, id: string, title: string, description: string, sample: Sample, task: VisionTask, keywords?: string[]): Tool =>
+const vision = (area: AreaId, id: string, title: string, description: string, sample: VisionSample, task: VisionTask, keywords?: string[]): Tool =>
   ({ area, id, title, description, kind: 'vision', sample, task, keywords })
 
 const chat = (area: AreaId, id: string, title: string, description: string, role: string, starters: string[], translator = false, keywords?: string[]): Tool => ({
@@ -70,24 +72,24 @@ const chat = (area: AreaId, id: string, title: string, description: string, role
 
 export const TOOLS: Tool[] = [
   vision('civil', 'trafico', 'Conteo de tráfico y velocidad', 'Cuenta autos, motos, buses, camiones y peatones que cruzan una línea y estima su velocidad.', 'trafico', { type: 'detect', classes: [...VEHICLES, person], line: true }),
-  vision('civil', 'ladrillos', 'Contador de ladrillos y materiales', 'Marca un ladrillo (o bloque, tubo, saco) y cuenta todos los iguales, con cálculo de costo.', 'ladrillos', { type: 'exemplar', unit: 'ladrillos' }),
-  vision('civil', 'medidor', 'Medidor de distancias y áreas', 'Calibra con un objeto de tamaño conocido y mide longitudes y áreas sobre la foto.', 'ladrillos', { type: 'measure' }),
+  vision('civil', 'ladrillos', 'Contador de ladrillos y materiales', 'Marca un ladrillo (o bloque, tubo, saco) y cuenta todos los iguales, con cálculo de costo.', ['bloques', 'muro'], { type: 'exemplar', unit: 'ladrillos' }),
+  vision('civil', 'medidor', 'Medidor de distancias y áreas', 'Calibra con un objeto de tamaño conocido y mide longitudes y áreas sobre la foto.', ['regla', 'baldosas', 'muro'], { type: 'measure' }),
   vision('civil', 'profundidad-obra', 'Mapa de profundidad de obra', 'Visualiza qué está más cerca y compara profundidades relativas entre puntos.', 'obra', { type: 'depth' }),
   vision('civil', 'patologias', 'Localizador de grietas y daños', 'Orienta la búsqueda de grietas, humedad u óxido describiendo lo que buscas (experimental).', 'grieta', { type: 'prompt', prompts: [p('Grietas', 'a fissure'), p('Humedad', 'water stain'), p('Óxido', 'rust'), p('Ladrillo', 'a brick'), p('Mortero', 'mortar joints')] }),
   vision('civil', 'calle', 'Análisis de vía y espacio público', 'Porcentaje de calzada, acera, edificios, vegetación y cielo en la escena.', 'gente', { type: 'street' }),
 
-  vision('sst', 'zona', 'Monitor de zona restringida', 'Dibuja una zona y recibe alerta cuando entra una persona.', 'obra', { type: 'detect', classes: [person], zone: 'inside' }),
-  vision('sst', 'aforo', 'Control de aforo', 'Cuenta personas en pantalla y alerta al superar la capacidad máxima.', 'gente', { type: 'detect', classes: [person], zone: 'capacity' }),
+  vision('sst', 'zona', 'Monitor de zona restringida', 'Dibuja una zona y recibe alerta cuando entra una persona.', ['zona-obra', 'zona-calle'], { type: 'detect', classes: [person], zone: 'inside' }),
+  vision('sst', 'aforo', 'Control de aforo', 'Cuenta personas en pantalla y alerta al superar la capacidad máxima.', ['calle', 'obra'], { type: 'detect', classes: [person], zone: 'capacity' }),
   vision('sst', 'epp', 'Detector de equipos de protección', 'Resalta posibles coincidencias visuales de cascos, chalecos, guantes o gafas; no verifica el cumplimiento de seguridad.', 'obra', { type: 'prompt', ppe: true, prompts: [p('Casco', 'a hard hat'), p('Chaleco reflectivo', 'a high visibility safety vest'), p('Guantes', 'gloves'), p('Gafas', 'safety glasses'), p('Extintor', 'a fire extinguisher')] }, ['EPP']),
   vision('sst', 'ergonomia', 'Evaluación ergonómica', 'Ángulos de tronco, cuello y rodillas para detectar posturas de riesgo.', 'obra', { type: 'pose', mode: 'ergonomia' }),
   vision('sst', 'caidas', 'Detector de caídas', 'Alerta cuando el cuerpo pasa a una posición horizontal.', 'gente', { type: 'pose', mode: 'caida' }),
   chat('sst', 'checklist', 'Asistente de seguridad y salud en el trabajo', 'Genera listas de inspección, análisis de riesgos y charlas de 5 minutos.', 'Eres un especialista en seguridad y salud en el trabajo.', ['Prepara una lista de verificación para trabajo en alturas', 'Análisis de riesgo para soldadura', 'Charla de 5 minutos sobre equipos de protección personal'], false, ['SST', 'checklist']),
 
-  vision('meca', 'inspeccion', 'Inspección visual en vivo', 'Detección de 80 clases de objetos con la cámara, con latencia y FPS.', 'gente', { type: 'detect' }),
-  vision('meca', 'piezas', 'Conteo de piezas', 'Marca una pieza (tornillo, tuerca, componente) y cuenta las iguales.', 'ladrillos', { type: 'exemplar', unit: 'piezas' }),
+  vision('meca', 'inspeccion', 'Inspección visual en vivo', 'Detección de 80 clases de objetos con la cámara, con latencia y FPS.', ['calle', 'obra', 'perro'], { type: 'detect' }),
+  vision('meca', 'piezas', 'Conteo de piezas', 'Marca una pieza (tornillo, tuerca, componente) y cuenta las iguales.', ['arandelas', 'muro'], { type: 'exemplar', unit: 'piezas' }),
   vision('meca', 'proximidad', 'Sensor de proximidad por visión', 'Mapa de cercanía tipo sensor de profundidad usando una sola cámara.', 'gente', { type: 'depth' }),
   vision('meca', 'pose-robot', 'Seguimiento de articulaciones', '17 puntos del cuerpo y sus ángulos, útil para teleoperación y robótica.', 'gente', { type: 'pose', mode: 'repeticiones' }),
-  vision('meca', 'metrologia', 'Metrología sobre imagen', 'Mide piezas con una referencia de escala en el mismo plano.', 'ladrillos', { type: 'measure' }),
+  vision('meca', 'metrologia', 'Metrología sobre imagen', 'Mide piezas con una referencia de escala en el mismo plano.', ['regla', 'baldosas', 'muro'], { type: 'measure' }),
   chat('meca', 'asistente-meca', 'Asistente mecatrónico', 'Electrónica, control, PLC, Arduino y mecanismos.', 'Eres un ingeniero mecatrónico experto en electrónica, control y automatización.', ['Código Arduino para controlar un servo con un potenciómetro', 'Explica un control PID y cómo sintonizarlo', '¿Cómo calculo la resistencia para un LED a 12 V?']),
 
   vision('ambiente', 'residuos', 'Clasificador de residuos', 'Sugiere en qué contenedor va cada objeto.', 'comida', { type: 'classify', guide: 'residuos' }),
@@ -98,7 +100,7 @@ export const TOOLS: Tool[] = [
   chat('ambiente', 'impacto', 'Asistente de impacto ambiental', 'Matrices de impacto, planes de manejo y normativa.', 'Eres un ingeniero ambiental.', ['Matriz de impacto para una obra vial', 'Plan de manejo de residuos de construcción', 'Cómo medir la huella de carbono de una oficina']),
 
   vision('cocina', 'ingredientes', 'Identificador de platos e ingredientes', 'Reconoce alimentos a partir de una foto.', 'comida', { type: 'classify', guide: 'cocina' }),
-  vision('cocina', 'conteo-ingredientes', 'Contador de porciones', 'Marca una empanada, galleta o fruta y cuenta cuántas hay.', 'comida', { type: 'exemplar', unit: 'porciones' }),
+  vision('cocina', 'conteo-ingredientes', 'Contador de porciones', 'Marca una empanada, galleta o fruta y cuenta cuántas hay.', ['galletas', 'comida'], { type: 'exemplar', unit: 'porciones' }),
   vision('cocina', 'emplatado', 'Localizador de ingredientes', 'Pregunta dónde está cada ingrediente en la mesa.', 'comida', { type: 'prompt', prompts: [p('Arroz', 'rice'), p('Verduras', 'vegetables'), p('Carne', 'meat'), p('Salsa', 'sauce'), p('Plato', 'a plate')] }),
   chat('cocina', 'chef', 'Chef local y sustituciones', 'Recetas, reemplazos de ingredientes y escalado de porciones.', 'Eres un chef profesional.', ['Receta con arroz, huevo y tomate', '¿Con qué sustituyo la mantequilla en una torta?', 'Escala una receta de 4 a 25 porciones']),
   { area: 'cocina', id: 'notas-cocina', title: 'Notas de cocina por voz', description: 'Dicta recetas o pedidos con las manos ocupadas.', kind: 'audio', task: 'transcribe', sample: 'conversacion' },
@@ -118,7 +120,7 @@ export const TOOLS: Tool[] = [
   { area: 'lenguaje', id: 'sonidos', title: 'Detector de sonidos', description: 'Identifica alarmas, voces, música, motores y 500 sonidos más.', kind: 'audio', task: 'sounds', sample: 'conversacion' },
   chat('lenguaje', 'redactor', 'Resumen y redacción', 'Resume, corrige y reescribe textos.', 'Eres un editor de textos. Resumes y corriges conservando el sentido.', ['Corrige la ortografía de: "haber si nos vemos mas tarde"', 'Resume este texto en 3 puntos:']),
 
-  vision('diaria', 'objetos', 'Detector de objetos', 'Toma una foto o usa la cámara para saber qué hay.', 'gente', { type: 'detect' }),
+  vision('diaria', 'objetos', 'Detector de objetos', 'Toma una foto o usa la cámara para saber qué hay.', ['calle', 'obra', 'perro'], { type: 'detect' }),
   vision('diaria', 'buscador', 'Encuentra lo que describas', 'Escribe "llaves" o "taza roja" (en inglés) y lo resalta.', 'perro', { type: 'prompt', prompts: [p('Perro', 'a dog'), p('Persona', 'a person'), p('Llaves', 'keys'), p('Celular', 'a mobile phone'), p('Zapatos', 'shoes')] }),
   vision('diaria', 'fondo', 'Desenfoque de fondo', 'Retrato con fondo difuminado, como en videollamadas.', 'persona', { type: 'people-mask', effect: 'blur' }),
   vision('diaria', 'croma', 'Fondo virtual', 'Reemplaza el fondo por un color sin pantalla verde.', 'persona', { type: 'people-mask', effect: 'replace' }),
