@@ -237,7 +237,7 @@ describe('chat loading and generation', () => {
     loadLiteRtLm.mockRejectedValueOnce(new Error('Runtime download failed')).mockResolvedValueOnce(undefined)
     createEngine.mockResolvedValue({ createConversation: async () => ({}) })
     const { createChat } = await import('../src/engines/llm')
-    await expect(createChat(model, 'Test')).rejects.toThrow('Runtime download failed')
+    await expect(createChat(model, 'Test')).rejects.toThrow(/No se pudo completar la respuesta.*Reintentar/)
     await expect(createChat(model, 'Test')).resolves.toHaveProperty('send')
     expect(loadLiteRtLm).toHaveBeenCalledTimes(2)
   })

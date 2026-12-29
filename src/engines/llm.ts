@@ -135,19 +135,22 @@ let loadingToken = 0
 
 export function formatLlmError(error: unknown, modelLabel?: string): string {
   const raw = error instanceof Error ? error.message : String(error)
+  if (/token id|out of range|vocab size|sampler|invalid_argument/i.test(raw)) {
+    return `El modelo ${modelLabel ?? 'local'} devolvió un error interno de generación. Tu mensaje se conservó en el campo de texto: pulsa «Reintentar», usa «Nueva conversación» para reiniciar el chat o cambia de modelo.`
+  }
   if (/device was lost|webgpu_device_lost/i.test(raw)) {
-    return `Se perdió el dispositivo WebGPU al ejecutar ${modelLabel ?? 'el modelo'}. Se liberó la sesión anterior; vuelve a intentarlo o usa un modelo más ligero.`
+    return `Se perdió el dispositivo WebGPU al ejecutar ${modelLabel ?? 'el modelo'}. Tu mensaje se conservó en el campo de texto: pulsa «Reintentar», recarga la pestaña si persiste o cambia a un modelo más ligero.`
   }
   if (/out of memory|oom|allocation|memory/i.test(raw)) {
-    return `No hubo suficiente memoria para cargar ${modelLabel ?? 'el modelo'}. Prueba con SmolLM2 135M o Qwen3 0.6B.`
+    return `No hubo suficiente memoria para cargar ${modelLabel ?? 'el modelo'}. Tu mensaje se conservó en el campo de texto: cambia a SmolLM2 135M o Qwen3 0.6B y vuelve a enviarlo.`
   }
   if (/failed to fetch|network|http \d+/i.test(raw)) {
-    return `No se pudo descargar ${modelLabel ?? 'el modelo'}. Verifica tu conexión e inténtalo de nuevo.`
+    return `No se pudo descargar ${modelLabel ?? 'el modelo'}. Tu mensaje se conservó en el campo de texto: verifica tu conexión y pulsa «Reintentar».`
   }
   if (/no gpu adapter|webgpu/i.test(raw)) {
     return 'El chat local requiere un adaptador WebGPU activo (Chrome o Edge con aceleración por hardware). Las herramientas de visión y audio sí funcionan en CPU.'
   }
-  return raw
+  return `No se pudo completar la respuesta con ${modelLabel ?? 'el modelo local'}. Tu mensaje se conservó en el campo de texto: pulsa «Reintentar», usa «Nueva conversación» para reiniciar el chat o cambia de modelo.`
 }
 
 const engineManager = createEngineManager(async (model: string | Blob, label: string): Promise<Engine> => {
@@ -222,10 +225,23 @@ export interface ChatOptions {
   translator?: boolean
 }
 
+/**
+ * Builds conversation settings compatible with every bundled model (including
+ * Gemma 4 E2B's 262k vocabulary): preserves each model's native sampler
+ * metadata instead of overriding `samplerConfig` with partial Top-P params.
+ */
+export function buildConversationConfig(system: string) {
+  return {
+    systemMessage: system,
+    thinkingConfig: { enableThinking: false, thinkingTokenBudget: 0 },
+    sessionConfig: { maxOutputTokens: 1024 },
+  }
+}
+
 export async function createChat(
   model: { url: string; label: string } | File,
   system: string,
-  options: ChatOptions = {},
+  _options: ChatOptions = {},
 ): Promise<Chat> {
   const isFile = model instanceof File
   let cancelStream: (() => Promise<void>) | undefined
@@ -233,14 +249,7 @@ export async function createChat(
     isFile ? `${model.name}:${model.size}` : model.url,
     [isFile ? model : model.url, isFile ? model.name : model.label],
     async (engine) => {
-      const created = await engine.createConversation({
-        systemMessage: system,
-        thinkingConfig: { enableThinking: false, thinkingTokenBudget: 0 },
-        samplerConfig: options.translator
-          ? { temperature: 0.15, p: 0.85 }
-          : { temperature: 0.3, p: 0.9 },
-        sessionConfig: { maxOutputTokens: 1024 },
-      })
+      const created = await engine.createConversation(buildConversationConfig(system))
       return {
         value: created,
         close: async () => {
