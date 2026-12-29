@@ -12,7 +12,8 @@ import { hasTemplateDetail, matchTemplate } from '../src/lib/template'
 import { countCrossings, speedKmh, Tracker, type CrossEvent } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
-import { formatLlmError } from '../src/engines/llm'
+import { buildTranslationPrompt, buildTranslationSystem, formatLlmError } from '../src/engines/llm'
+import { formatMicError } from '../src/ui/AudioWorkspace'
 import { summarizeTraffic, trafficCsv } from '../src/ui/analyzers'
 import { formatProgressText } from '../src/ui/common'
 import { cameraErrorMessage } from '../src/ui/VisionWorkspace'
@@ -464,5 +465,21 @@ describe('error and progress formatting', () => {
   it('formats model download progress with and without total bytes', () => {
     expect(formatProgressText({ label: 'Whisper Tiny', loaded: 20_500_000, total: 41_000_000 })).toBe('Descargando Whisper Tiny · 21 / 41 MB (50%)')
     expect(formatProgressText({ label: 'Silero VAD', loaded: 1_500_000, total: 0 })).toBe('Descargando Silero VAD · 1.5 MB')
+  })
+
+  it('builds strict target-language translation prompts without adding details', () => {
+    const sys = buildTranslationSystem('You are a professional translator.', 'portugués')
+    expect(sys).toContain('Portuguese (português)')
+    expect(sys).toMatch(/never mix languages/i)
+    expect(sys).toMatch(/AM\/PM/i)
+    const prompt = buildTranslationPrompt('Hola Ana, sale mañana.', 'portugués')
+    expect(prompt).toContain('Portuguese (português)')
+    expect(prompt).toContain('Hola Ana, sale mañana.')
+  })
+
+  it('formats microphone errors in Spanish and explains the upload fallback', () => {
+    expect(formatMicError(new Error('Requested device not found'))).toMatch(/No se encontró ningún micrófono.*subir un archivo de audio o video/i)
+    expect(formatMicError(new Error('Permission denied'))).toMatch(/no tiene permiso.*sube un archivo de audio o video/i)
+    expect(formatMicError(new Error('TrackStartError: in use'))).toMatch(/ocupado.*sube un archivo de audio o video/i)
   })
 })

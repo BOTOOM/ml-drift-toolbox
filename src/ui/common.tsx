@@ -16,7 +16,7 @@ export function Button({ variant = 'ghost', className = '', ...props }: ButtonHT
 
 export const fileButtonClass = `${buttonClass} ${styles.ghost}`
 
-export function CopyButton({ text, label = 'Copiar', className = '' }: { text: string; label?: string; className?: string }) {
+export function CopyButton({ text, label = 'Copiar', className = '', disabled = false }: { text: string; label?: string; className?: string; disabled?: boolean }) {
   const [copied, setCopied] = useState(false)
   async function copy() {
     try {
@@ -28,7 +28,7 @@ export function CopyButton({ text, label = 'Copiar', className = '' }: { text: s
     }
   }
   return (
-    <Button className={className} onClick={() => void copy()}>
+    <Button className={className} disabled={disabled} onClick={() => void copy()}>
       {copied ? <Check size={14} className="text-signal-ink" /> : <Copy size={14} />}
       {copied ? 'Copiado' : label}
     </Button>
