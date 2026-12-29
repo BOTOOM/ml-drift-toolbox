@@ -21,6 +21,14 @@ vida diaria, agricultura y ganadería, fotografía, logística y educación.
 
 Abre la herramienta y pulsa **Analizar** sobre la muestra. En los chats, elige una de las tres consultas de ejemplo.
 
+**Secuencia de entregas**, **Plan de riego por sectores** y **Lista de tomas** incluyen tres calculadoras
+editables por herramienta. Funcionan sin WebGPU, descarga de modelos ni chat. Cambia un dato para recalcular,
+copia el plan o abre el asistente opcional para redactar con esos resultados.
+
+- Entregas: los 80 minutos de viaje y descarga exigen salir a las 07:40 para terminar a las 09:00.
+- Riego: con 300 L para tres bancales de 5 m² a 10 L/min, cada uno recibe 100 L en 10 minutos.
+- Fotografía: de 30 minutos, reserva 5 para preparar y 4 para la foto de conjunto. Quedan 3 min 30 s por cada una de las seis tomas.
+
 | Área | Prueba con la muestra | Otras herramientas |
 |---|---|---|
 | Agricultura y ganadería | Plántulas: 12 grupos verdes separados. Germinación: 96 brotes de 120 semillas (80 %). | Recuento de ganado, mapa de floración y plan de riego. |
