@@ -1,8 +1,36 @@
 import type { ModelId } from '../engines/models'
 import type { Worksheet } from '../lib/worksheets'
+import { professionalExamples } from './professionalExamples'
 import { CLASS } from '../lib/labels'
 
-export type Sample = 'gente' | 'obra' | 'ladrillos' | 'perro' | 'persona' | 'planta' | 'grieta' | 'comida' | 'trafico' | 'documento' | 'conversacion' | 'portada' | 'ganado' | 'semillero' | 'siembra' | 'bultos' | 'guia' | 'inventario' | 'lectura' | 'historia'
+export type Sample =
+  | 'gente'
+  | 'obra'
+  | 'ladrillos'
+  | 'perro'
+  | 'persona'
+  | 'planta'
+  | 'grieta'
+  | 'comida'
+  | 'trafico'
+  | 'documento'
+  | 'conversacion'
+  | 'portada'
+  | 'ganado'
+  | 'semillero'
+  | 'siembra'
+  | 'bultos'
+  | 'guia'
+  | 'inventario'
+  | 'lectura'
+  | 'historia'
+
+export interface ChatExample {
+  label: string
+  description: string
+  prompt: string
+  target?: string
+}
 
 export interface PromptPreset {
   label: string
@@ -63,14 +91,14 @@ const VEHICLES = [car, motorcycle, bus, truck, bicycle]
 const vision = (area: AreaId, id: string, title: string, description: string, sample: Sample, task: VisionTask, keywords?: string[]): Tool =>
   ({ area, id, title, description, kind: 'vision', sample, task, keywords })
 
-const chat = (area: AreaId, id: string, title: string, description: string, role: string, starters: string[], translator = false, keywords?: string[]): Tool => ({
+const chat = (area: AreaId, id: string, title: string, description: string, role: string, starters: string[] | ChatExample[], translator = false, keywords?: string[]): Tool => ({
   area,
   id,
   title,
   description,
   kind: 'chat',
   translator,
-  starters,
+  starters: starters.map((example) => typeof example === 'string' ? example : example.prompt),
   keywords,
   system: translator ? role : `${role} Responde en español, de forma clara y concreta. Si no estás seguro de un dato o norma, dilo.`,
 })
@@ -139,7 +167,7 @@ export const TOOLS: Tool[] = [
   vision('agro', 'floracion', 'Mapa de floración', 'Resalta zonas con flores, pétalos u hojas. Compara el área visible, no el número de flores.', 'planta', { type: 'prompt', prompts: [p('Flor', 'a flower'), p('Pétalos', 'yellow petals'), p('Hojas', 'green leaves')] }),
   chat('agro', 'riego', 'Plan de riego por sectores', 'Organiza turnos según caudal, tiempo disponible y superficie. Distingue datos medidos y supuestos.',
     'Planifica turnos de riego. Pide los datos que falten, muestra las unidades y contrasta el consumo con el agua disponible. No inventes las necesidades del cultivo.',
-    ['Tengo 300 L y tres bancales iguales de 5 m². Con 10 L/min, ¿cuánto dura cada turno?', 'Organiza dos sectores de 15 y 25 minutos entre las 6:00 y las 7:00, con 5 minutos entre turnos.', 'Diseña una hoja semanal para registrar lluvia y litros de riego en cuatro parcelas.']),
+    professionalExamples.riego),
 
   vision('foto', 'exposicion', 'Avisos de exposición', 'Localiza luces casi blancas y sombras casi negras y mide qué parte de la imagen ocupan.', 'persona', { type: 'pixels', mode: 'exposure' }, ['clipping', 'contraste']),
   vision('foto', 'paleta', 'Paleta de color', 'Extrae hasta cinco tonos dominantes, con sus códigos HEX y el porcentaje de cada grupo.', 'planta', { type: 'pixels', mode: 'palette' }, ['RGB', 'diseño']),
@@ -147,7 +175,7 @@ export const TOOLS: Tool[] = [
   vision('foto', 'espacio-titulo', 'Espacio para titulares', 'Mide cuánto ocupa la persona en cada lateral del retrato para decidir dónde poner texto.', 'portada', { type: 'people-mask', effect: 'stats' }, ['portada', 'silueta', 'espacio negativo']),
   chat('foto', 'lista-tomas', 'Lista de tomas', 'Convierte un encargo en una secuencia de planos con iluminación, encuadre y tiempos.',
     'Prepara una lista de tomas realizable con el equipo indicado. Para cada plano incluye sujeto, luz, encuadre y minutos. Respeta el tiempo total.',
-    ['Tengo 30 minutos, un móvil y una ventana para fotografiar seis tazas de cerámica para una tienda.', 'Planea cinco retratos verticales al atardecer con un objetivo de 50 mm y sin flash.', 'Necesito contar cómo se hace el pan en cuatro fotos horizontales con luz natural.']),
+    professionalExamples['lista-tomas']),
 
   vision('logistica', 'bultos', 'Conteo de cajas por patrón', 'Marca una caja completa para localizar las iguales en una vista cenital y calcular su costo conjunto.', 'bultos', { type: 'exemplar', unit: 'cajas' }, ['paquetes', 'almacén']),
   vision('logistica', 'peso-volumetrico', 'Peso volumétrico', 'Lee dimensiones en cm y peso en kg de una guía. Compara el peso real con el volumétrico usando el divisor 5000.', 'guia', { type: 'ocr', post: 'shipping' }, ['envíos', 'flete', 'OCR']),
@@ -155,17 +183,17 @@ export const TOOLS: Tool[] = [
   vision('logistica', 'flota', 'Paso de vehículos pesados', 'Traza una línea en el video de acceso y exporta los cruces de camiones y buses por sentido.', 'trafico', { type: 'detect', classes: [truck, bus], line: true }, ['flota', 'CSV', 'despacho']),
   chat('logistica', 'despachos', 'Secuencia de entregas', 'Ordena paradas con horarios, tiempos de viaje y descarga. Identifica ventanas incompatibles.',
     'Organiza una ruta de reparto con horas de salida, llegada, espera y descarga. No inventes distancias, tráfico ni tiempos de viaje. Señala si alguna entrega es inviable.',
-    ['Salgo a las 8:00. Hasta A son 20 min y de A a B, 30 min. Descargo 15 min por parada. ¿Termino antes de las 9:00?', 'A recibe de 9 a 10 y B de 8 a 9. Salgo a las 7:40, cada trayecto dura 20 min y cada entrega 10 min. Ordena las paradas.', 'Prepara una hoja de despacho para tres entregas con hora prometida, llegada real e incidencias.']),
+    professionalExamples.despachos),
 
   vision('educacion', 'tiempo-lectura', 'Tiempo de lectura en clase', 'Cuenta palabras de una página impresa y estima la duración a dos ritmos de lectura.', 'lectura', { type: 'ocr', post: 'reading' }, ['docencia', 'OCR']),
   vision('educacion', 'completar', 'Ejercicio de palabras faltantes', 'Convierte una lectura impresa en una ficha descargable con huecos por línea y clave de respuestas.', 'lectura', { type: 'ocr', post: 'cloze' }, ['vocabulario', 'cloze', 'OCR']),
   vision('educacion', 'cronologia', 'Línea de tiempo', 'Ordena apuntes impresos con un año de cuatro cifras al inicio de cada fila y calcula el intervalo entre extremos.', 'historia', { type: 'ocr', post: 'timeline' }, ['fechas', 'historia', 'OCR']),
   chat('educacion', 'rubrica', 'Rúbrica para proyectos', 'Define criterios observables y niveles de logro para explicar cómo se evaluará una actividad.',
     'Diseña rúbricas breves para docentes. Usa criterios observables, diferencia los niveles con ejemplos y no evalúes personas reales.',
-    ['Crea una rúbrica de tres niveles para una exposición de primaria sobre el ciclo del agua.', 'Propón cuatro criterios para evaluar un prototipo de puente de papel en secundaria.', 'Distingue tres niveles de argumentación en un ensayo sobre transporte público.']),
+    professionalExamples.rubrica),
   chat('educacion', 'repaso', 'Tarjetas de repaso', 'Transforma apuntes en preguntas y respuestas cortas para practicar sin consultar el texto.',
     'Crea tarjetas numeradas con una pregunta en el anverso y una respuesta en el reverso. Usa solo el material suministrado, sin inventar información.',
-    ['Crea dos tarjetas: el agua pasa de líquido a gas por evaporación y de gas a líquido por condensación.', 'Haz dos tarjetas: Sputnik se lanzó en 1957. El Apolo 11 llegó a la Luna en 1969.', 'Haz una tarjeta con ejemplo: el área de un rectángulo es base por altura. Una base de 3 m y altura de 2 m dan 6 m².']),
+    professionalExamples.repaso),
 ]
 
 export const toolModels = (tool: Tool): ModelId[] => {

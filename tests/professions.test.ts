@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import { dominantColors, greenPatches, markExposure, portraitMargins } from '../src/lib/frameAnalysis'
 import { joinRows, worksheet } from '../src/lib/worksheets'
-import { searchTools, toolModels } from '../src/tools/catalog'
+import { searchTools, toolModels, TOOLS, type ChatExample } from '../src/tools/catalog'
+import { professionalExamples } from '../src/tools/professionalExamples'
 
 describe('professional catalog', () => {
+  it('provides distinct, complete prompts for each new chat', () => {
+    const chats = TOOLS.filter((tool) => tool.kind === 'chat').filter((tool) => ['agro', 'foto', 'logistica', 'educacion'].includes(tool.area))
+    expect(chats.map((tool) => tool.id).sort()).toEqual(Object.keys(professionalExamples).sort())
+    for (const [id, examples] of Object.entries(professionalExamples)) {
+      expect(new Set(examples.map((e) => e.label.trim())).size).toBeGreaterThanOrEqual(3)
+      expect(new Set(examples.map((e) => e.prompt.trim())).size).toBe(examples.length)
+      const chat = chats.find((tool) => tool.id === id)!
+      expect(chat.starters.map((example: string | ChatExample) => typeof example === 'string' ? example : example.prompt))
+        .toEqual(examples.map((e) => e.prompt))
+      for (const example of examples) {
+        expect(example.description.trim()).not.toBe('')
+        expect(example.prompt.length).toBeGreaterThan(100)
+        expect(example.prompt).not.toMatch(/:\s*$/)
+      }
+    }
+  })
+
   it('matches accented professions and technical terms', () => {
     expect(searchTools('fotografia hex').map((tool) => tool.id)).toEqual(['paleta'])
     expect(searchTools('logistica sku').map((tool) => tool.id)).toEqual(['inventario'])
