@@ -9,16 +9,15 @@ import { COCO } from '../lib/labels'
 import type { Sample, VisionSample, VisionTask } from '../tools/catalog'
 import { createSession, depthAt, drawCanvasLabel, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
 import { Button, Card, CopyButton, download, errorText, Field, fileButtonClass, fileLabelFocus, inputClass, ProgressBar, Stat, Steps } from './common'
-import { PHOTO_SAMPLES, sampleUrl, type PhotoSample } from './samples'
+import { PHOTO_SAMPLES, sampleUrl, visionExamples, type PhotoSample, type VisionExample } from './samples'
 
-type Source = { kind: 'image'; url: string; photoSample?: PhotoSample } | { kind: 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
+type Source = { kind: 'image'; url: string; photoSample?: PhotoSample; example?: VisionExample } | { kind: 'video'; url: string; example?: VisionExample } | { kind: 'camera'; stream: MediaStream }
 type MeasureMode = 'reference' | 'distance' | 'area'
 type RunProgress = {
   state: 'running' | 'complete' | 'stopped'
   time: number
   duration: number | null
   pixelsPerMeter: number
-  userScale: boolean
 }
 
 const DEFAULT_THRESHOLD: Partial<Record<VisionTask['type'], number>> = { detect: 0.35, pose: 0.4, face: 0.6, exemplar: 0.6, prompt: 0.4 }
@@ -53,18 +52,19 @@ function drawSelection(ctx: CanvasRenderingContext2D, [a, b]: [Point, Point], da
   ctx.restore()
 }
 
-export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: VisionSample }) {
+export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task: VisionTask; sample: VisionSample }) {
   const photoSamples = typeof sample === 'string' ? undefined : sample
   const defaultThreshold = DEFAULT_THRESHOLD[task.type] ?? 0.4
   const photoZone = task.type === 'detect' && task.zone === 'inside'
   const [source, setSource] = useState<Source | null>(null)
   const sourceRef = useRef<Source | null>(null)
+  const sourceRequest = useRef(0)
   const [ready, setReady] = useState(false)
   const readyRef = useRef(false)
   const [settings, setSettings] = useState<Settings>({
     threshold: defaultThreshold,
     capacity: 5,
-    pixelsPerMeter: 40,
+    pixelsPerMeter: 0,
     prompt: task.type === 'prompt' ? task.prompts[0].en : '',
     color: '#16a34a',
   })
@@ -77,7 +77,6 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   const [videoDuration, setVideoDuration] = useState<number | null>(null)
   const [videoTime, setVideoTime] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const [userScale, setUserScale] = useState(false)
   const [fps, setFps] = useState(8)
   const [size, setSize] = useState(EMPTY_SIZE)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -102,12 +101,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   const countLine = task.type === 'detect' && !!task.line
   const scale = measurementScale(reference, referenceMeters)
   const points = mode === 'area' ? areaPoints : mode === 'distance' ? distancePoints : reference
+  const examples = visionExamples(toolId)
+  const activeExample = source?.kind === 'video' || source?.kind === 'image' ? source.example : undefined
   settingsRef.current = settings
 
-  const stop = useCallback(() => {
+  const stop = useCallback((keepCameraPreview = sourceRef.current?.kind === 'camera') => {
     runRef.current?.abort()
     runRef.current = null
-    videoRef.current?.pause()
+    if (keepCameraPreview) previewRef.current = true
+    else videoRef.current?.pause()
     setRunning(false)
     setStatus('')
     setStoppedWhileLoading(false)
@@ -146,6 +148,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
       frame.width = w
       frame.height = h
       marksRef.current = defaultMarks(w, h)
+      const source = sourceRef.current
+      const line = source && source.kind !== 'camera' ? source.example?.defaultLine : undefined
+      if (line) {
+        const [x1, y1, x2, y2] = line
+        marksRef.current.line = [{ x: x1 * w, y: y1 * h }, { x: x2 * w, y: y2 * h }]
+      }
       setSize({ width: w, height: h })
     }
     context(frame).drawImage(media, 0, 0, frame.width, frame.height)
@@ -161,7 +169,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   }, [])
 
   const clearFrame = useCallback(() => {
-    stop()
+    stop(false)
     readyRef.current = false
     setReady(false)
     previewRef.current = true
@@ -181,28 +189,36 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
     show()
   }, [resetMeasurement, show, stop])
 
-  const open = useCallback((next: Source) => {
+  const open = useCallback((next: Source | null) => {
+    sourceRequest.current++
     clearFrame()
-    setError('')
     const previous = sourceRef.current
-    if (next.kind === 'image' && !next.photoSample && previous?.kind === 'image' && previous.photoSample) {
+    if (previous?.kind === 'camera') previous.stream.getTracks().forEach((track) => track.stop())
+    setError('')
+    if (next?.kind === 'image' && !next.photoSample && previous?.kind === 'image' && previous.photoSample) {
       setSettings((s) => ({ ...s, threshold: defaultThreshold }))
     }
     sourceRef.current = next
     setSource(next)
+    const pixelsPerMeter = next && next.kind !== 'camera' ? next.example?.scalePxPerM ?? 0 : 0
+    setSettings((current) => ({ ...current, pixelsPerMeter }))
   }, [clearFrame, defaultThreshold])
 
-  useEffect(() => {
-    if (typeof sample !== 'string') {
-      open(photoSource(PHOTO_SAMPLES[sample[0]]))
-      return
-    }
-    let alive = true
-    sampleSource(sample).then((s) => alive && open(s), (e) => alive && setError(errorText(e)))
-    return () => {
-      alive = false
+  const openExample = useCallback(async (example?: VisionExample) => {
+    const request = ++sourceRequest.current
+    try {
+      const next: Source = example ? { kind: example.kind, url: example.url, example }
+        : typeof sample === 'string' ? await sampleSource(sample) : photoSource(PHOTO_SAMPLES[sample[0]])
+      if (sourceRequest.current === request) open(next)
+    } catch (e) {
+      if (sourceRequest.current === request) setError(errorText(e))
     }
   }, [sample, open])
+
+  useEffect(() => {
+    void openExample(typeof sample === 'string' ? visionExamples(toolId)[0] : undefined)
+    return () => { sourceRequest.current++ }
+  }, [toolId, sample, openExample])
 
   useEffect(() => () => {
     runRef.current?.abort()
@@ -300,7 +316,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
       video.pause()
       if (source.kind === 'camera') {
         video.srcObject = null
-        source.stream.getTracks().forEach((t) => t.stop())
+        if (sourceRef.current === source) source.stream.getTracks().forEach((t) => t.stop())
       } else {
         video.removeAttribute('src')
         video.load()
@@ -341,14 +357,16 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
     const { signal } = controller
     runRef.current = controller
     previewRef.current = false
-    video.pause()
-    setPlaying(false)
+    if (source.kind !== 'camera') {
+      video.pause()
+      setPlaying(false)
+    }
     setError('')
     setStoppedWhileLoading(false)
     setRunning(true)
     const runSettings = settingsRef.current
     if (source.kind === 'video' || countLine) {
-      setProgress({ state: 'running', time: 0, duration, pixelsPerMeter: runSettings.pixelsPerMeter, userScale })
+      setProgress({ state: 'running', time: 0, duration, pixelsPerMeter: runSettings.pixelsPerMeter })
       sessionRef.current = null
       reportedEventsRef.current = 0
       setResult(null)
@@ -402,6 +420,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
     } finally {
       if (runRef.current === controller && !signal.aborted) {
         runRef.current = null
+        if (source.kind === 'camera') previewRef.current = true
         setRunning(false)
         setStatus('')
         setProgress((p) => p && { ...p, state: complete ? 'complete' : 'stopped', time: complete ? p.duration ?? p.time : p.time })
@@ -434,11 +453,17 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
   }
 
   async function startCamera() {
+    const request = ++sourceRequest.current
+    setError('')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } })
+      if (sourceRequest.current !== request) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       open({ kind: 'camera', stream })
     } catch (e) {
-      setError(`No se pudo abrir la cámara: ${errorText(e)}`)
+      if (sourceRequest.current === request) setError(`No se pudo abrir la cámara: ${errorText(e)}`)
     }
   }
 
@@ -614,15 +639,31 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
                 const selected = source?.kind === 'image' && source.photoSample?.id === id
                 return <Button key={id} variant={selected ? 'active' : 'ghost'} aria-pressed={selected} onClick={() => open(photoSource(photo))}>{photo.label}</Button>
               })}
+              {examples.filter((example) => example.kind === 'video').map((example) => (
+                <Button key={example.id} variant={activeExample?.id === example.id ? 'active' : 'ghost'} aria-pressed={activeExample?.id === example.id} onClick={() => void openExample(example)}>{example.label}</Button>
+              ))}
             </div>
             {source?.kind === 'image' && source.photoSample && <p className="text-sm text-muted"><strong className="text-ink">Sobre el ejemplo:</strong> {source.photoSample.note}</p>}
           </div>
         )}
         {task.type === 'exemplar' && <p className="text-sm text-muted">Rodea un solo objeto: el conteo empieza al soltar. Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          {typeof sample === 'string' && <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
-            <Sparkles size={16} /> Usar ejemplo
-          </Button>}
+          {!photoSamples && (examples.length > 1 ? (
+            <label className="flex flex-wrap items-center gap-2 text-sm">
+              <Sparkles size={16} aria-hidden="true" /> Ejemplo
+              <select
+                className={`${inputClass} min-h-10`}
+                value={activeExample?.id ?? ''}
+                onChange={(e) => {
+                  const example = examples.find(({ id }) => id === e.target.value)
+                  if (example) void openExample(example)
+                }}
+              >
+                <option value="" disabled>Elegir ejemplo</option>
+                {examples.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+          ) : <Button onClick={() => void openExample(examples[0])}><Sparkles size={16} /> Usar ejemplo</Button>)}
           <label className={`${fileLabelFocus} ${fileButtonClass}`}>
             <ImagePlus size={16} /> Subir foto o video
             <input
@@ -636,10 +677,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
               }}
             />
           </label>
-          <Button onClick={startCamera}>
-            <Camera size={16} /> Cámara en vivo
-          </Button>
-          {source?.kind === 'camera' && <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>}
+          {source?.kind === 'camera' ? (
+            <>
+              <Button onClick={() => open(null)}><Camera size={16} /> Apagar cámara</Button>
+              <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>
+            </>
+          ) : <Button onClick={startCamera}><Camera size={16} /> Cámara en vivo</Button>}
           {task.type !== 'measure' && <div className="flex w-full gap-2 *:flex-1 sm:ml-auto sm:w-auto sm:*:min-w-40">
             {running ? (
               <Button variant="primary" onClick={stopAnalysis}>
@@ -728,9 +771,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
             </div>
             {countLine && progress && (
               <p className="mt-2 text-xs text-muted">
-                {!validDuration(progress.pixelsPerMeter) ? 'Sin estimación de velocidad: falta una escala válida.' :
-                  progress.userScale ? `Estimación con escala configurada: ${progress.pixelsPerMeter} px/m.` :
-                  `Estimación sin calibrar: escala de referencia de ${progress.pixelsPerMeter} px/m.`}
+                {validDuration(progress.pixelsPerMeter) ? `Estimación con escala de ${progress.pixelsPerMeter} px/m.` : 'Sin calibrar: solo conteo.'}
               </p>
             )}
           </Card>
@@ -859,13 +900,13 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Vi
                       value={settings.pixelsPerMeter || ''}
                       disabled={running}
                       onChange={(e) => {
-                        setUserScale(true)
                         setSettings({ ...settings, pixelsPerMeter: Number(e.target.value) })
                       }}
                     />
                   </Field>
                   <p className="text-xs text-muted">
-                    {userScale ? 'Escala ingresada por el usuario.' : 'Escala de referencia sin calibrar.'}{' '}
+                    {!validDuration(settings.pixelsPerMeter) ? 'Sin calibrar.' :
+                      settings.pixelsPerMeter === activeExample?.scalePxPerM ? 'Escala de referencia del ejemplo.' : 'Escala ingresada por el usuario.'}{' '}
                     La velocidad es aproximada: usa una cámara fija y calibra la escala sobre el plano de la vía. Deja la escala vacía para solo contar.
                   </p>
                   <p className="text-xs text-muted">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo. El signo indica el lado hacia el que cruza el objeto.</p>

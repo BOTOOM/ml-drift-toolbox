@@ -116,6 +116,17 @@ describe('counting', () => {
     expect(speedKmh(tracker.tracks[0], 10)).toBeCloseTo(36)
   })
 
+  it.each([0, -1, Infinity, NaN])('counts a crossing without estimating speed at an invalid scale (%s)', (scale) => {
+    const tracker = new Tracker()
+    const events = []
+    for (let i = 0; i < 10; i++) {
+      const tracks = tracker.update([box(i * 10)], i / 10)
+      events.push(...countCrossings(tracks, { x: 55, y: -50 }, { x: 55, y: 50 }, i / 10, scale))
+    }
+    expect(events).toHaveLength(1)
+    expect(events[0].speedKmh).toBeNull()
+  })
+
   it('associates nearby detections only with tracks of the same class', () => {
     const tracker = new Tracker()
     const [car, motorcycle] = tracker.update([box(0, CLASS.car), box(6, CLASS.motorcycle)], 0)

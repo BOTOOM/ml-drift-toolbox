@@ -75,6 +75,8 @@ originales con datos de demostración. Los medios de Wikimedia Commons se recort
 | `ladrillos.jpg` | A Red Brick Wall | CC0 |
 | `grieta.jpg` | [A crack in the wall](https://commons.wikimedia.org/wiki/File:A_crack_in_the_wall_-_geograph.org.uk_-_5721178.jpg), Bob Harvey | CC BY-SA 2.0 |
 | `trafico.webm` | [Street traffic](https://commons.wikimedia.org/wiki/File:Street_traffic.webm), youtube.com/user/Editor | CC BY 3.0 |
+| `trafico-motos.webm` | [Saigon traffic](https://commons.wikimedia.org/wiki/File:Saigon_traffic.ogv), Der tomtomtom. Extracto de 0–10 s, recortado a 16:9 y recomprimido sin audio. | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| `paso-peatonal.webm` | [Diagonal crosswalk at Yonge and Dundas, Toronto](https://commons.wikimedia.org/wiki/File:DiagonalCrosswalkYongeDundas.webm), Raysonho @ Open Grid Scheduler / Grid Engine. Extracto de 23–35 s, reducido a 960×540 y recomprimido sin audio. | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `conversacion.mp3` | [Interview with Thomas Rivinius](https://commons.wikimedia.org/wiki/File:Interview_with_Thomas_Rivinius_about_the_discovery_of_the_nearest_black_hole.oga), acagastya | CC0 |
 
 Cada modelo conserva su propia licencia (Apache-2.0, MIT, BSD-3-Clause y CC BY 4.0 para el de hablantes).

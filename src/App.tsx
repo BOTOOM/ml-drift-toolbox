@@ -407,7 +407,7 @@ export function App() {
 }
 
 function ToolView({ tool }: { tool: Tool }) {
-  if (tool.kind === 'vision') return <VisionWorkspace task={tool.task} sample={tool.sample} />
+  if (tool.kind === 'vision') return <VisionWorkspace toolId={tool.id} task={tool.task} sample={tool.sample} />
   if (tool.kind === 'audio') return <AudioWorkspace task={tool.task} diarize={tool.diarize} sample={tool.sample} examples={tool.examples} />
   return <ChatWorkspace system={tool.system} starters={tool.starters} translator={tool.translator} />
 }

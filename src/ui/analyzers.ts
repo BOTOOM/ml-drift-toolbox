@@ -180,6 +180,9 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
           { label: 'Sentido A (+1)', value: session.events.filter((e) => e.direction === 1).length },
           { label: 'Sentido B (-1)', value: session.events.filter((e) => e.direction === -1).length },
         )
+        if (settings.pixelsPerMeter > 0 && Number.isFinite(settings.pixelsPerMeter)) {
+          stats.push({ label: 'vehículos con velocidad estimada', value: speeds.length })
+        }
         items = [
           ...tally(session.events.map((e) => COCO[e.classId])).map(([label, n]) => `Cruzaron · ${label}: ${n}`),
           ...items.map((i) => `En pantalla · ${i}`),
