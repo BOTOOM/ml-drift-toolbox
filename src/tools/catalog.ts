@@ -1,5 +1,6 @@
 import type { ModelId } from '../engines/models'
 import { CLASS } from '../lib/labels'
+import { matchTools } from './search'
 
 export type Sample = 'gente' | 'obra' | 'ladrillos' | 'perro' | 'persona' | 'planta' | 'grieta' | 'comida' | 'trafico' | 'documento' | 'conversacion'
 
@@ -140,14 +141,4 @@ export const toolModels = (tool: Tool): ModelId[] => {
   return models[tool.task.type]
 }
 
-const normalizeText = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-
-export function searchTools(query: string) {
-  const tokens = normalizeText(query).trim().split(/\s+/u).filter(Boolean)
-  if (!tokens.length) return TOOLS
-  return TOOLS.filter((tool) => {
-    const area = AREAS.find((item) => item.id === tool.area)!.name
-    const text = normalizeText([tool.title, tool.description, area, ...(tool.keywords ?? [])].join(' '))
-    return tokens.every((token) => text.includes(token))
-  })
-}
+export const searchTools = (query: string) => matchTools(TOOLS, query, (tool) => AREAS.find((area) => area.id === tool.area)!.name)
