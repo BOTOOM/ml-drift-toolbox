@@ -31,7 +31,7 @@ export function hasTemplateDetail(template: Gray): boolean {
  * Finds every occurrence of `template` in `image` with zero-mean normalised cross-correlation,
  * keeping matches that do not overlap.
  */
-export function matchTemplate(image: Gray, template: Gray, threshold: number, step = 1, maxOverlap = 0.25): Match[] {
+export function matchTemplate(image: Gray, template: Gray, threshold: number, maxOverlap = 0.25): Match[] {
   const { width: tw, height: th } = template
   if (tw > image.width || th > image.height || tw < 2 || th < 2) return []
   const n = tw * th
@@ -57,8 +57,8 @@ export function matchTemplate(image: Gray, template: Gray, threshold: number, st
     table[(y + th) * stride + x + tw] - table[y * stride + x + tw] - table[(y + th) * stride + x] + table[y * stride + x]
 
   const candidates: Match[] = []
-  for (let y = 0; y <= image.height - th; y += step) {
-    for (let x = 0; x <= image.width - tw; x += step) {
+  for (let y = 0; y <= image.height - th; y++) {
+    for (let x = 0; x <= image.width - tw; x++) {
       const s = area(sum, x, y)
       const variance = area(squares, x, y) - (s * s) / n
       if (variance <= 1e-6) continue

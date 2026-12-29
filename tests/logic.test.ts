@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { angle, extractAmounts, findPlates, findTotal, isLooping, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, repCounter, wasteBin } from '../src/lib/analysis'
+import { angle, extractAmounts, findPlates, findTotal, formatMeasuredArea, formatMeasuredDistance, isLooping, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, repCounter, wasteBin } from '../src/lib/analysis'
 import { ClipTokenizer, float16ToFloat32 } from '../src/lib/clipTokenizer'
 import { ctcDecode, textRegions } from '../src/lib/ctc'
 import { kaldiFbank, whisperMel } from '../src/lib/dsp'
+import { correctExemplarMatch, NO_CORRECTIONS, summarizeExemplarCount } from '../src/lib/exemplarCorrections'
+import { canDragExemplar, isExemplarBox, isExemplarDrag } from '../src/lib/exemplarSelection'
 import { clampPoint, crossing, iou, isSelfIntersecting, nms, placeLabel, pointInPolygon } from '../src/lib/geometry'
 import { CLASS } from '../src/lib/labels'
 import { findRegions } from '../src/lib/regions'
@@ -34,8 +36,8 @@ describe('catalog', () => {
     expect(searchTools('civil micrófono')).toEqual([])
   })
 
-  it('uses the food photo for portion counting', () => {
-    expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: 'comida' })
+  it('starts portion counting with distinct cookies and keeps the food photo as a challenge', () => {
+    expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: ['galletas', 'comida'] })
   })
 
   it('provides a bundled sample for every audio tool', () => {
@@ -45,7 +47,58 @@ describe('catalog', () => {
   })
 })
 
+describe('measurement readings', () => {
+  it('keeps short distances precise and still uses meters for longer distances', () => {
+    expect(formatMeasuredDistance(0.0254)).toBe('2,54 cm')
+    expect(formatMeasuredDistance(0.04)).toBe('4 cm')
+    expect(formatMeasuredDistance(0.00125)).toBe('1,25 mm')
+    expect(formatMeasuredDistance(1.25)).toBe('1,25 m')
+  })
+
+  it('displays small areas without rounding them to zero', () => {
+    expect(formatMeasuredArea(0)).toBe('0 mm²')
+    expect(formatMeasuredArea(0.000025)).toBe('25 mm²')
+    expect(formatMeasuredArea(0.000625)).toBe('6,25 cm²')
+    expect(formatMeasuredArea(1.25)).toBe('1,25 m²')
+  })
+})
+
 describe('counting', () => {
+  it('allows direct mouse selection but reserves unarmed touch for scrolling or taps', () => {
+    expect(canDragExemplar('mouse', false)).toBe(true)
+    expect(canDragExemplar('touch', false)).toBe(false)
+    expect(canDragExemplar('touch', true)).toBe(true)
+  })
+
+  it('distinguishes a drag from a tap and rejects collapsed selections', () => {
+    const start = { x: 20, y: 30 }
+    expect(isExemplarDrag(start, start)).toBe(false)
+    expect(isExemplarDrag(start, { x: 22, y: 31 })).toBe(false)
+    expect(isExemplarDrag(start, { x: 24, y: 30 })).toBe(true)
+    expect(isExemplarBox([start, { x: 20, y: 60 }])).toBe(false)
+    expect(isExemplarBox([start, { x: 28, y: 38 }])).toBe(true)
+  })
+
+  it('removes individual automatic matches and adds or removes manual marks', () => {
+    const matches = [{ x: 0, y: 0, w: 20, h: 20 }, { x: 10, y: 0, w: 20, h: 20 }]
+    const removed = correctExemplarMatch(matches, NO_CORRECTIONS, { x: 18, y: 10 }, 2)
+    expect(removed).toEqual({ removed: [1], added: [] })
+    const p = { x: 26, y: 10 }
+    const added = correctExemplarMatch(matches, removed, p, 2)
+    expect(added).toEqual({ removed: [1], added: [p] })
+    expect(correctExemplarMatch(matches, added, { x: 27, y: 10 }, 2)).toEqual(removed)
+    expect(correctExemplarMatch([], NO_CORRECTIONS, p, 2)).toEqual({ removed: [], added: [p] })
+  })
+
+  it('calculates costs and area from corrected counts and rejects invalid pricing inputs', () => {
+    const edits = { removed: [0], added: Array.from({ length: 8 }, (_, x) => ({ x, y: 1 })) }
+    expect(summarizeExemplarCount(29, edits, 2.5, 18)).toEqual({
+      estimated: 29, removed: 1, added: 8, total: 36, cost: 90, area: 2,
+    })
+    expect(summarizeExemplarCount(0, NO_CORRECTIONS, 0, 18)).toMatchObject({ total: 0, cost: 0, area: 0 })
+    expect(summarizeExemplarCount(29, edits, -2, 0)).toMatchObject({ total: 36, cost: null, area: null })
+  })
+
   it('clamps selections to the frame and rejects uniform or near-uniform exemplars', () => {
     expect(clampPoint({ x: -5, y: 26 }, 20, 25)).toEqual({ x: 0, y: 25 })
     expect(clampPoint({ x: 3, y: 4 }, 20, 25)).toEqual({ x: 3, y: 4 })
@@ -154,6 +207,23 @@ describe('counting', () => {
     const template = new Float32Array(12 * 10)
     for (let y = 0; y < 10; y++) for (let x = 0; x < 12; x++) template[y * 12 + x] = data[(y + 3) * 60 + x + 1]
     expect(matchTemplate({ data, width: 60, height: 20 }, { data: template, width: 12, height: 10 }, 0.9)).toHaveLength(3)
+  })
+
+  it('finds identical 18×18 exemplars on both odd and even coordinates', () => {
+    const width = 64
+    const height = 32
+    const size = 18
+    let state = 31
+    const template = Float32Array.from({ length: size * size }, () => {
+      state = (Math.imul(1664525, state) + 1013904223) >>> 0
+      return state >>> 24
+    })
+    const data = new Float32Array(width * height)
+    for (const [x, y] of [[3, 3], [30, 4]]) {
+      for (let row = 0; row < size; row++) data.set(template.subarray(row * size, (row + 1) * size), (y + row) * width + x)
+    }
+    const matches = matchTemplate({ data, width, height }, { data: template, width: size, height: size }, 0.99)
+    expect(matches.map(({ x, y }) => [x, y]).sort((a, b) => a[0] - b[0])).toEqual([[3, 3], [30, 4]])
   })
 
   it('finds connected regions', () => {

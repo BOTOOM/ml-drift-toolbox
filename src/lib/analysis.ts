@@ -20,6 +20,20 @@ export function measurementScale(reference: Point[], meters: number): number | n
   const scale = distance(reference[0], reference[1]) / meters
   return Number.isFinite(scale) && scale > 0 ? scale : null
 }
+
+function formatMeasurement(value: number, unit: string) {
+  return `${value.toLocaleString('es-ES', { maximumFractionDigits: value < 0.01 ? 4 : 2 })} ${unit}`
+}
+
+export function formatMeasuredDistance(meters: number): string {
+  if (meters >= 1) return formatMeasurement(meters, 'm')
+  return meters >= 0.01 ? formatMeasurement(meters * 100, 'cm') : formatMeasurement(meters * 1000, 'mm')
+}
+
+export function formatMeasuredArea(squareMeters: number): string {
+  if (squareMeters >= 0.1) return formatMeasurement(squareMeters, 'm²')
+  return squareMeters >= 0.0001 ? formatMeasurement(squareMeters * 10_000, 'cm²') : formatMeasurement(squareMeters * 1_000_000, 'mm²')
+}
 /** Counts a repetition each time the joint angle goes below `down` and back above `up`. */
 export function repCounter(down = 100, up = 160) {
   let low = false

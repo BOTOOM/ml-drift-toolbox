@@ -2,16 +2,19 @@ import { Camera, Download, ImagePlus, Pause, Play, ScanSearch, Sparkles, Square 
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { PROMPT_REQUIRED } from '../engines/clipseg'
 import { nextFrame } from '../engines/runtime'
-import { isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, polygonArea } from '../lib/analysis'
+import { formatMeasuredArea, formatMeasuredDistance, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, polygonArea } from '../lib/analysis'
+import { correctExemplarMatch, manualMarkRadius, NO_CORRECTIONS, summarizeExemplarCount, type ExemplarCorrections } from '../lib/exemplarCorrections'
+import { canDragExemplar, isExemplarBox, isExemplarDrag } from '../lib/exemplarSelection'
 import { clampPoint, distance, isSelfIntersecting, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
 import { COCO } from '../lib/labels'
-import type { Sample, VisionTask } from '../tools/catalog'
-import { createSession, depthAt, drawCanvasLabel, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
-import { Button, Card, download, errorText, Field, fileLabelFocus, inputClass, Stat } from './common'
-import { sampleUrl } from './samples'
+import type { Sample, VisionSample, VisionTask } from '../tools/catalog'
+import { createSession, depthAt, drawCanvasLabel, drawCountingLine, drawExemplarMarks, type Marks, type Result, type Session, type Settings } from './analyzers'
+import { Button, Card, CopyButton, download, errorText, Field, fileLabelFocus, inputClass, Stat } from './common'
+import { PHOTO_SAMPLES, sampleUrl, type PhotoSample } from './samples'
 
-type Source = { kind: 'image' | 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
+type Source = { kind: 'image'; url: string; photoSample?: PhotoSample } | { kind: 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
+type MeasureMode = 'reference' | 'distance' | 'area'
 type RunProgress = {
   state: 'running' | 'complete' | 'stopped'
   time: number
@@ -23,6 +26,7 @@ type RunProgress = {
 const DEFAULT_THRESHOLD: Partial<Record<VisionTask['type'], number>> = { detect: 0.35, pose: 0.4, face: 0.6, exemplar: 0.6, prompt: 0.4 }
 const EMPTY_SIZE = { width: 16, height: 9 }
 const capacityError = 'El aforo máximo debe ser un número entero de al menos 1.'
+const TAP_TOLERANCE = 8
 const numberValue = (value: number) => Number.isNaN(value) ? '' : value
 
 const defaultMarks = (w: number, h: number): Marks => ({
@@ -36,19 +40,40 @@ const sampleSource = async (sample: Sample): Promise<Source> => ({
   url: await sampleUrl(sample),
 })
 
-export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sample }) {
+const photoSource = (photoSample: PhotoSample): Source => ({ kind: 'image', url: photoSample.url(), photoSample })
+
+const selectionBox = (a: Point, b: Point): [Point, Point] => [
+  { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) },
+  { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) },
+]
+
+function drawSelection(ctx: CanvasRenderingContext2D, [a, b]: [Point, Point], dashed = false) {
+  ctx.save()
+  ctx.strokeStyle = '#fbbf24'
+  ctx.lineWidth = Math.max(2, ctx.canvas.width / 320)
+  if (dashed) ctx.setLineDash([10, 6])
+  ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
+  ctx.restore()
+}
+
+export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: VisionSample }) {
+  const photoSamples = typeof sample === 'string' ? undefined : sample
+  const defaultThreshold = DEFAULT_THRESHOLD[task.type] ?? 0.4
+  const photoZone = task.type === 'detect' && task.zone === 'inside'
   const [source, setSource] = useState<Source | null>(null)
   const sourceRef = useRef<Source | null>(null)
   const [ready, setReady] = useState(false)
   const readyRef = useRef(false)
   const [settings, setSettings] = useState<Settings>({
-    threshold: DEFAULT_THRESHOLD[task.type] ?? 0.4,
+    threshold: defaultThreshold,
     capacity: 5,
     pixelsPerMeter: 40,
     prompt: task.type === 'prompt' ? task.prompts[0].en : '',
     color: '#16a34a',
   })
   const [result, setResult] = useState<Result | null>(null)
+  const [touchSelectionArmed, setTouchSelectionArmed] = useState(false)
+  const [correctionHistory, setCorrectionHistory] = useState<ExemplarCorrections[]>([])
   const [status, setStatus] = useState('')
   const [stoppedWhileLoading, setStoppedWhileLoading] = useState(false)
   const [error, setError] = useState('')
@@ -72,13 +97,22 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const loadingRun = useRef<AbortController | null>(null)
   const previewRef = useRef(true)
   const dragRef = useRef<Point | null>(null)
-  const [points, setPoints] = useState<Point[]>([])
+  const tapRef = useRef<(Point & { pointerId: number }) | null>(null)
+  const exemplarDragRef = useRef<{ pointerId: number; start: Point; client: Point; draft: boolean } | null>(null)
+  const [distancePoints, setDistancePoints] = useState<Point[]>([])
+  const [areaPoints, setAreaPoints] = useState<Point[]>([])
   const [reference, setReference] = useState<Point[]>([])
-  const [referenceMeters, setReferenceMeters] = useState(0.24)
-  const [mode, setMode] = useState<'reference' | 'distance' | 'area'>('reference')
+  const [referenceMeters, setReferenceMeters] = useState(NaN)
+  const [mode, setMode] = useState<MeasureMode>('reference')
   const [unitPrice, setUnitPrice] = useState(1200)
   const [perSquareMeter, setPerSquareMeter] = useState(55)
   const countLine = task.type === 'detect' && !!task.line
+  const photoExemplar = task.type === 'exemplar' && source?.kind === 'image'
+  const automaticMatches = photoExemplar ? result?.exemplarMatches : undefined
+  const corrections = correctionHistory.at(-1) ?? NO_CORRECTIONS
+  const correcting = automaticMatches !== undefined && !touchSelectionArmed
+  const scale = measurementScale(reference, referenceMeters)
+  const points = mode === 'area' ? areaPoints : mode === 'distance' ? distancePoints : reference
   settingsRef.current = settings
 
   const stop = useCallback(() => {
@@ -97,7 +131,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setStoppedWhileLoading(stillLoading)
   }
 
-  const show = useCallback(() => {
+  const show = useCallback((draft?: [Point, Point]) => {
     const canvas = canvasRef.current
     if (!canvas) return
     canvas.width = frameRef.current.width
@@ -105,7 +139,11 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     const ctx = context(canvas)
     ctx.drawImage(frameRef.current, 0, 0)
     if (countLine && readyRef.current) drawCountingLine(ctx, marksRef.current.line)
-  }, [countLine])
+    if (sourceRef.current?.kind === 'image' && readyRef.current) {
+      const box = draft ?? marksRef.current.exemplar ?? (photoZone ? marksRef.current.zone : null)
+      if (box) drawSelection(ctx, box, photoZone && !draft)
+    }
+  }, [countLine, photoZone])
 
   const grab = useCallback((media: HTMLImageElement | HTMLVideoElement) => {
     const width = 'videoWidth' in media ? media.videoWidth : media.naturalWidth
@@ -125,6 +163,19 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     return true
   }, [])
 
+  const resetMeasurement = useCallback(() => {
+    setDistancePoints([])
+    setAreaPoints([])
+    setReference([])
+    setReferenceMeters(NaN)
+    setMode('reference')
+  }, [])
+
+  const resetExemplarReview = useCallback(() => {
+    setTouchSelectionArmed(false)
+    setCorrectionHistory([])
+  }, [])
+
   const clearFrame = useCallback(() => {
     stop()
     readyRef.current = false
@@ -137,25 +188,34 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setSize(EMPTY_SIZE)
     marksRef.current = defaultMarks(0, 0)
     dragRef.current = null
+    tapRef.current = null
+    exemplarDragRef.current = null
     setResult(null)
+    resetExemplarReview()
     setProgress(null)
     setVideoDuration(null)
     setVideoTime(0)
     setPlaying(false)
-    setPoints([])
-    setReference([])
-    setMode('reference')
+    resetMeasurement()
     show()
-  }, [show, stop])
+  }, [resetExemplarReview, resetMeasurement, show, stop])
 
   const open = useCallback((next: Source) => {
     clearFrame()
     setError('')
+    const previous = sourceRef.current
+    if (next.kind === 'image' && !next.photoSample && previous?.kind === 'image' && previous.photoSample) {
+      setSettings((s) => ({ ...s, threshold: defaultThreshold }))
+    }
     sourceRef.current = next
     setSource(next)
-  }, [clearFrame])
+  }, [clearFrame, defaultThreshold])
 
   useEffect(() => {
+    if (typeof sample !== 'string') {
+      open(photoSource(PHOTO_SAMPLES[sample[0]]))
+      return
+    }
     let alive = true
     sampleSource(sample).then((s) => alive && open(s), (e) => alive && setError(errorText(e)))
     return () => {
@@ -186,7 +246,26 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     }
     if (source.kind === 'image') {
       const image = new Image()
-      image.onload = () => loaded(image)
+      image.onload = () => {
+        if (!loaded(image) || !source.photoSample) return
+        const preset = source.photoSample.preset
+        const { width, height } = frameRef.current
+        const point = ({ x, y }: Point): Point => ({ x: x * width, y: y * height })
+        const pair = ([a, b]: [Point, Point]): [Point, Point] => [point(a), point(b)]
+        if (task.type === 'exemplar') {
+          if (preset?.exemplar) marksRef.current.exemplar = pair(preset.exemplar)
+          setSettings((s) => ({ ...s, threshold: preset?.threshold ?? defaultThreshold }))
+        }
+        if (photoZone && preset?.zone) marksRef.current.zone = pair(preset.zone)
+        if (task.type === 'measure' && preset?.reference && preset.referenceMeters !== undefined) {
+          setReference(pair(preset.reference))
+          setReferenceMeters(preset.referenceMeters)
+          setDistancePoints(preset.measure?.map(point) ?? [])
+          setAreaPoints(preset.area?.map(point) ?? [])
+          setMode(preset.measure ? 'distance' : preset.area ? 'area' : 'reference')
+        }
+        show()
+      }
       image.onerror = () => failed('No se pudo abrir la imagen. Prueba con otro archivo.')
       image.src = source.url
       return () => {
@@ -247,7 +326,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
         if (source.url.startsWith('blob:')) URL.revokeObjectURL(source.url)
       }
     }
-  }, [source, clearFrame, grab, show])
+  }, [source, clearFrame, grab, show, defaultThreshold, photoZone, task.type])
 
   async function analyzeFrame(session: Session, signal: AbortSignal, time: number, runSettings: Settings) {
     const frame = makeCanvas(frameRef.current.width, frameRef.current.height)
@@ -271,6 +350,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
 
   async function run() {
     if (!source || !readyRef.current || runRef.current || task.type === 'measure') return
+    if (source.kind === 'image' && (dragRef.current || exemplarDragRef.current)) return
     if (task.type === 'prompt' && !settingsRef.current.prompt.trim()) return
     if (task.type === 'detect' && task.zone === 'capacity' && !isValidCapacity(settingsRef.current.capacity)) return
     const video = videoRef.current!
@@ -286,6 +366,11 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setStoppedWhileLoading(false)
     setRunning(true)
     const runSettings = settingsRef.current
+    if (photoExemplar) {
+      resetExemplarReview()
+      setResult(null)
+      show()
+    }
     if (source.kind === 'video' || countLine) {
       setProgress({ state: 'running', time: 0, duration, pixelsPerMeter: runSettings.pixelsPerMeter, userScale })
       sessionRef.current = null
@@ -394,16 +479,58 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   }
 
   const needsDrag = task.type === 'exemplar' || (task.type === 'detect' && (task.line || task.zone === 'inside'))
+  const tapMode = task.type === 'measure' || task.type === 'depth' || correcting
+  const scrollOnCanvas = photoExemplar ? !touchSelectionArmed : tapMode
+
+  const showExemplar = useCallback((draft?: [Point, Point]) => {
+    show(draft)
+    if (!draft && automaticMatches && canvasRef.current) {
+      drawExemplarMarks(context(canvasRef.current), automaticMatches, corrections)
+    }
+  }, [show, automaticMatches, corrections])
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
     if (!readyRef.current || (countLine && runRef.current)) return
+    if (photoExemplar) {
+      if (!e.isPrimary || e.button !== 0 || runRef.current || exemplarDragRef.current) return
+      if (canDragExemplar(e.pointerType, touchSelectionArmed)) {
+        exemplarDragRef.current = {
+          pointerId: e.pointerId,
+          start: toImage(e),
+          client: { x: e.clientX, y: e.clientY },
+          draft: false,
+        }
+        e.currentTarget.setPointerCapture(e.pointerId)
+        return
+      }
+      if (!correcting) return
+    }
+    if (tapMode && e.isPrimary && e.button === 0) {
+      tapRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
+      return
+    }
     const p = toImage(e)
     if (needsDrag) {
       dragRef.current = p
       e.currentTarget.setPointerCapture(e.pointerId)
+      if (source?.kind === 'image' && !countLine) {
+        if (runRef.current) stop()
+        setError('')
+        setResult(null)
+        show(selectionBox(p, p))
+      }
+    }
+  }
+
+  function placeTap(e: PointerEvent<HTMLCanvasElement>) {
+    const p = toImage(e)
+    if (correcting) {
+      const radius = manualMarkRadius(e.currentTarget.width)
+      setCorrectionHistory((history) => [...history, correctExemplarMatch(automaticMatches, history.at(-1) ?? NO_CORRECTIONS, p, radius)])
     } else if (task.type === 'measure') {
       if (mode === 'reference') setReference((r) => (r.length >= 2 ? [p] : [...r, p]))
-      else setPoints((all) => (mode === 'distance' && all.length >= 2 ? [p] : [...all, p]))
+      else if (scale !== null && mode === 'distance') setDistancePoints((all) => (all.length >= 2 ? [p] : [...all, p]))
+      else if (scale !== null) setAreaPoints((all) => [...all, p])
     } else if (task.type === 'depth' && sessionRef.current?.depth) {
       const value = depthAt(sessionRef.current.depth, p.x / e.currentTarget.width, p.y / e.currentTarget.height)
       const ctx = context(e.currentTarget)
@@ -416,31 +543,76 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     }
   }
 
+  function onPointerMove(e: PointerEvent<HTMLCanvasElement>) {
+    const exemplarDrag = exemplarDragRef.current
+    if (exemplarDrag?.pointerId === e.pointerId) {
+      if (exemplarDrag.draft || isExemplarDrag(exemplarDrag.client, { x: e.clientX, y: e.clientY })) {
+        exemplarDrag.draft = true
+        showExemplar(selectionBox(exemplarDrag.start, toImage(e)))
+      }
+      return
+    }
+    const tap = tapRef.current
+    if (tap?.pointerId === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_TOLERANCE) tapRef.current = null
+    if (dragRef.current && source?.kind === 'image' && !countLine) {
+      show(selectionBox(dragRef.current, toImage(e)))
+    }
+  }
+
+  function onPointerCancel(e: PointerEvent<HTMLCanvasElement>) {
+    if (tapRef.current?.pointerId === e.pointerId) tapRef.current = null
+    const exemplarDrag = exemplarDragRef.current
+    if (exemplarDrag?.pointerId === e.pointerId) {
+      exemplarDragRef.current = null
+      setTouchSelectionArmed(false)
+      if (exemplarDrag.draft) showExemplar()
+      return
+    }
+    const dragging = dragRef.current
+    dragRef.current = null
+    if (dragging && source?.kind === 'image' && !countLine) show()
+  }
+
   function onPointerUp(e: PointerEvent<HTMLCanvasElement>) {
+    const exemplarDrag = exemplarDragRef.current
+    if (exemplarDrag?.pointerId === e.pointerId) {
+      exemplarDragRef.current = null
+      setTouchSelectionArmed(false)
+      const box = selectionBox(exemplarDrag.start, toImage(e))
+      const moved = isExemplarDrag(exemplarDrag.client, { x: e.clientX, y: e.clientY })
+      if (moved && isExemplarBox(box)) {
+        marksRef.current.exemplar = box
+        void run()
+      } else if (exemplarDrag.draft) showExemplar()
+      else if (!moved && correcting) placeTap(e)
+      return
+    }
+    if (tapMode) {
+      const tap = tapRef.current
+      if (tap?.pointerId !== e.pointerId) return
+      tapRef.current = null
+      if (readyRef.current && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_TOLERANCE) placeTap(e)
+      return
+    }
     const start = dragRef.current
     dragRef.current = null
     if (!start || !readyRef.current || (countLine && runRef.current)) return
     const end = toImage(e)
-    if (distance(start, end) < 8) return
+    if (distance(start, end) < 8) {
+      if (source?.kind === 'image' && !countLine) show()
+      return
+    }
     if (countLine) {
       marksRef.current.line = [start, end]
       show()
       return
     }
-    const box: [Point, Point] = [
-      { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) },
-      { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) },
-    ]
+    const box = selectionBox(start, end)
     if (task.type === 'exemplar') marksRef.current.exemplar = box
     else marksRef.current.zone = box
     show()
-    const ctx = context(canvasRef.current!)
-    ctx.strokeStyle = '#fbbf24'
-    ctx.lineWidth = Math.max(2, ctx.canvas.width / 320)
-    ctx.beginPath()
-    ctx.rect(box[0].x, box[0].y, box[1].x - box[0].x, box[1].y - box[0].y)
-    ctx.stroke()
-    if (!running) void run()
+    if (source?.kind !== 'image') drawSelection(context(canvasRef.current!), box)
+    if (!runRef.current) void run()
   }
 
   function changePrompt(prompt: string) {
@@ -464,10 +636,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setSettings({ ...settings, capacity })
   }
 
-  const scale = measurementScale(reference, referenceMeters)
   const invalidLength = !isValidReferenceLength(referenceMeters)
   const invalidReference = !invalidLength && reference.length === 2 && scale === null
   const invalidPolygon = mode === 'area' && isSelfIntersecting(points)
+  const measuredDistance = scale && mode === 'distance' && points.length === 2 ? distance(points[0], points[1]) / scale : null
+  const measuredArea = scale && mode === 'area' && points.length > 2 && !invalidPolygon ? polygonArea(points) / scale ** 2 : null
+  const distanceReading = measuredDistance === null ? null : formatMeasuredDistance(measuredDistance)
+  const areaReading = measuredArea === null ? null : formatMeasuredArea(measuredArea)
+  const measurementReading = distanceReading ?? areaReading
   const invalidPrice = !isValidUnitPrice(unitPrice)
   const invalidPerSquareMeter = !isValidUnitsPerSquareMeter(perSquareMeter)
   const invalidPrompt = task.type === 'prompt' && !settings.prompt.trim()
@@ -488,10 +664,41 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       list.forEach((p) => ctx.fillRect(p.x - 3 * unit, p.y - 3 * unit, 6 * unit, 6 * unit))
     }
     path(reference, '#fbbf24', false)
-    path(points, '#22d3ee', mode === 'area' && points.length > 2)
-  }, [reference, points, mode, task.type, ready, show])
+    if (mode !== 'reference') {
+      path(points, '#22d3ee', mode === 'area' && points.length > 2)
+      if (measurementReading) {
+        const center = points.reduce((p, next) => ({ x: p.x + next.x / points.length, y: p.y + next.y / points.length }), { x: 0, y: 0 })
+        drawCanvasLabel(ctx, measurementReading, { x: center.x + 6 * unit, y: center.y + 6 * unit }, '#22d3ee')
+      }
+    }
+  }, [reference, points, mode, task.type, ready, show, measurementReading])
+
+  function undoMeasurePoint() {
+    const undo = (all: Point[]) => all.slice(0, -1)
+    if (mode === 'reference') setReference(undo)
+    else if (mode === 'distance') setDistancePoints(undo)
+    else setAreaPoints(undo)
+  }
+
+  useEffect(() => {
+    if (photoExemplar && result) showExemplar()
+  }, [photoExemplar, result, showExemplar])
 
   const count = result?.stats[0]?.value
+  const countSummary = typeof count === 'number' && task.type === 'exemplar'
+    ? summarizeExemplarCount(count, corrections, unitPrice, perSquareMeter) : null
+  const corrected = !!(countSummary?.removed || countSummary?.added)
+  const countBreakdown = countSummary
+    ? `${countSummary.estimated} estimadas · ${countSummary.removed} quitadas · ${countSummary.added} añadidas`
+    : ''
+  const costText = countSummary?.cost?.toLocaleString('es') ?? '—'
+  const areaText = countSummary?.area?.toFixed(2) ?? '—'
+  const countCopyText = !countSummary ? '' : [
+    `${corrected ? 'Conteo corregido' : 'Estimación automática'}: ${countSummary.total}`,
+    countBreakdown,
+    `Costo estimado: ${costText}`,
+    ...(task.type === 'exemplar' && task.unit === 'ladrillos' ? [`m² equivalentes: ${areaText}`] : []),
+  ].join('\n')
   const hasThreshold = task.type in DEFAULT_THRESHOLD
   const hasBackgroundColor = task.type === 'people-mask' && task.effect === 'replace'
   const hasFrameRate = task.type !== 'measure' && source?.kind === 'video'
@@ -499,6 +706,25 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const canPlay = ready && videoDuration !== null && !running
   const videoProgress = progress && progress.duration !== null ? { ...progress, duration: progress.duration } : null
   const percent = videoProgress ? Math.floor(videoProgress.time / videoProgress.duration * 100) : 0
+
+  function exportExemplarImage() {
+    if (!automaticMatches || !countSummary) return
+    const frame = frameRef.current
+    const output = makeCanvas(frame.width, frame.height)
+    const ctx = context(output)
+    ctx.drawImage(frame, 0, 0)
+    drawExemplarMarks(ctx, automaticMatches, corrections)
+    const name = `conteo-${corrected ? 'corregido' : 'estimado'}-${countSummary.total}.png`
+    output.toBlob((blob) => {
+      if (!blob) {
+        setError('No se pudo guardar la imagen con marcas.')
+        return
+      }
+      const url = URL.createObjectURL(blob)
+      Object.assign(document.createElement('a'), { href: url, download: name }).click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }, 'image/png')
+  }
 
   function exportTraffic() {
     if (!progress || progress.state === 'running') return
@@ -516,11 +742,23 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="space-y-3">
-        {task.type === 'exemplar' && <p className="text-sm text-slate-300">Arrastra un rectángulo alrededor de un solo objeto en la imagen; luego pulsa «Analizar» para contar los similares.</p>}
+        {photoSamples && (
+          <div className="space-y-2 rounded-xl border border-slate-800 p-3">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Fotos de ejemplo">
+              <span className="mr-1 text-sm font-medium text-slate-300">Fotos de ejemplo</span>
+              {photoSamples.map((id) => {
+                const photo = PHOTO_SAMPLES[id]
+                const selected = source?.kind === 'image' && source.photoSample?.id === id
+                return <Button key={id} variant={selected ? 'active' : 'ghost'} aria-pressed={selected} onClick={() => open(photoSource(photo))}>{photo.label}</Button>
+              })}
+            </div>
+            {source?.kind === 'image' && source.photoSample && <p className="text-sm text-slate-300"><strong>Sobre el ejemplo:</strong> {source.photoSample.note}</p>}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
+          {typeof sample === 'string' && <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
             <Sparkles size={16} /> Ejemplo
-          </Button>
+          </Button>}
           <label className={`${fileLabelFocus} inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 hover:bg-slate-700`}>
             <ImagePlus size={16} /> Subir foto o video
             <input
@@ -563,13 +801,40 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           <canvas
             ref={canvasRef}
             onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerCancel={() => { dragRef.current = null }}
-            className="relative max-h-[68vh] w-full touch-none object-contain"
-            style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: (needsDrag && !(countLine && running)) || task.type === 'measure' || task.type === 'depth' ? 'crosshair' : 'default' }}
+            onPointerCancel={onPointerCancel}
+            onLostPointerCapture={photoExemplar ? onPointerCancel : undefined}
+            className={`relative max-h-[68vh] w-full object-contain ${scrollOnCanvas ? 'touch-pan-y' : 'touch-none'}`}
+            style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: (needsDrag && !(countLine && running)) || tapMode ? 'crosshair' : 'default' }}
           />
           {status && <div role="status" className="absolute bottom-3 left-3 rounded-lg bg-slate-950/85 px-3 py-1.5 text-xs text-cyan-200">{status}</div>}
         </div>
+        {task.type === 'exemplar' && (
+          <div className="space-y-2">
+            {photoExemplar && (
+              <div className="flex flex-wrap gap-2">
+                <Button variant={touchSelectionArmed ? 'active' : 'ghost'} disabled={!ready || running} onClick={() => setTouchSelectionArmed(!touchSelectionArmed)}>
+                  {touchSelectionArmed ? 'Cancelar selección' : marksRef.current.exemplar ? 'Cambiar ejemplar' : 'Rodear ejemplar'}
+                </Button>
+                {automaticMatches && (
+                  <>
+                    <Button variant={correcting ? 'active' : 'ghost'} aria-pressed={correcting} onClick={() => setTouchSelectionArmed(false)}>Corregir marcas</Button>
+                    <Button disabled={touchSelectionArmed || !correctionHistory.length} onClick={() => setCorrectionHistory((history) => history.slice(0, -1))}>Deshacer corrección</Button>
+                    <Button disabled={touchSelectionArmed || !correctionHistory.length} onClick={() => setCorrectionHistory([])}>Restaurar estimación</Button>
+                  </>
+                )}
+              </div>
+            )}
+            <p className="text-sm text-slate-300">{touchSelectionArmed
+              ? 'Arrastra desde una esquina del ejemplar hasta la opuesta. Al soltar, la foto vuelve a permitir el desplazamiento.'
+              : photoExemplar
+                ? 'Con ratón, arrastra directamente sobre un objeto. En pantalla táctil, pulsa «Rodear ejemplar» o «Cambiar ejemplar» antes de arrastrar.'
+                : 'Rodea un solo objeto: el conteo empieza al soltar.'}</p>
+            {correcting && <p className="text-sm text-slate-300">Toca un recuadro verde para quitar una coincidencia falsa. Toca un objeto sin marcar para añadir un punto azul; tócalo de nuevo para quitarlo.</p>}
+            {!correcting && !touchSelectionArmed && <p className="text-sm text-slate-300">Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
+          </div>
+        )}
         {source?.kind === 'video' && (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-2">
             <Button onClick={togglePlayback} disabled={!canPlay}>
@@ -624,23 +889,33 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
         {task.type === 'measure' && (
           <Card title="Medición">
             <div className="space-y-3">
-              <div className="flex gap-2">
-                {(['reference', 'distance', 'area'] as const).map((m) => (
-                  <Button key={m} variant={mode === m ? 'active' : 'ghost'} onClick={() => { setMode(m); setPoints([]) }}>
-                    {{ reference: '1. Referencia', distance: 'Distancia', area: 'Área' }[m]}
-                  </Button>
-                ))}
-              </div>
+              <p className="text-sm font-semibold text-slate-200">Paso 1: Calibrar referencia</p>
+              <p className="text-xs text-slate-400">{scale === null ? 'Marca los dos extremos de una longitud conocida en la foto e indica cuánto mide.' : 'Referencia calibrada. La línea amarilla indica la escala.'}</p>
+              {mode !== 'reference' && <Button onClick={() => setMode('reference')}>Editar referencia</Button>}
               <Field label="Largo real de la referencia (m)">
                 <input type="number" step="0.01" min="0.001" className={`${inputClass} w-24`} value={numberValue(referenceMeters)} onChange={(e) => setReferenceMeters(e.target.valueAsNumber)} aria-invalid={invalidLength} />
               </Field>
-              {invalidLength && <p role="alert" className="text-xs text-rose-200">El largo de referencia debe ser mayor que cero.</p>}
+              {invalidLength && (!Number.isNaN(referenceMeters) || reference.length === 2) && <p role="alert" className="text-xs text-rose-200">El largo de referencia debe ser mayor que cero.</p>}
               {invalidReference && <p role="alert" className="text-xs text-rose-200">Marca dos puntos distintos para calibrar la referencia.</p>}
+              <p className="text-sm font-semibold text-slate-200">Paso 2: Medir distancia o área</p>
+              <div className="flex flex-wrap gap-2">
+                {(['distance', 'area'] as const).map((m) => (
+                  <Button key={m} variant={mode === m ? 'active' : 'ghost'} aria-pressed={mode === m} disabled={!ready || scale === null} onClick={() => setMode(m)}>
+                    {m === 'distance' ? 'Distancia' : 'Área'}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-slate-400">{scale === null ? 'Completa la referencia para medir.' : mode === 'area' ? 'Marca las esquinas del contorno en orden (al menos tres).' : mode === 'distance' ? 'Marca los dos extremos de la distancia.' : 'Elige qué quieres medir.'}</p>
               {invalidPolygon && <p role="alert" className="text-xs text-rose-200">Traza el contorno en orden, sin cruzar los lados.</p>}
-              <p className="text-xs text-slate-500">Marca 2 puntos sobre algo de tamaño conocido (un ladrillo mide ~0,24 m) y luego mide en el mismo plano.</p>
+              <p className="text-xs text-slate-400">La escala calibrada solo sirve para objetos en el mismo plano que la referencia.</p>
               <div className="grid grid-cols-2 gap-2">
-                <Stat label="distancia" value={scale && mode === 'distance' && points.length === 2 ? `${(distance(points[0], points[1]) / scale).toFixed(2)} m` : '—'} />
-                <Stat label="área" value={scale && mode === 'area' && points.length > 2 && !invalidPolygon ? `${(polygonArea(points) / scale ** 2).toFixed(2)} m²` : '—'} />
+                <Stat label="distancia" value={distanceReading ?? '—'} />
+                <Stat label="área" value={areaReading ?? '—'} />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={!ready || !points.length} onClick={undoMeasurePoint}>Deshacer último punto</Button>
+                <Button disabled={!ready || !(reference.length || distancePoints.length || areaPoints.length || !Number.isNaN(referenceMeters))} onClick={resetMeasurement}>Reiniciar</Button>
+                {measurementReading && <CopyButton text={measurementReading} />}
               </div>
             </div>
           </Card>
@@ -652,7 +927,17 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               {result.stats.map((s) => (
                 <Stat key={s.label} {...s} />
               ))}
+              {corrected && countSummary && <Stat label="conteo corregido" value={countSummary.total} />}
             </div>
+            {automaticMatches && (
+              <>
+                <p className="mt-2 text-sm text-slate-300" aria-live="polite">{countBreakdown}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <CopyButton text={countCopyText} />
+                  <Button onClick={exportExemplarImage}><Download size={14} /> Guardar imagen con marcas</Button>
+                </div>
+              </>
+            )}
             {countLine && progress && (
               <p className="mt-2 text-xs text-slate-400">
                 {!validDuration(progress.pixelsPerMeter) ? 'Sin estimación de velocidad: falta una escala válida.' :
@@ -676,10 +961,10 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                 </Field>
               )}
               {task.unit === 'ladrillos' && invalidPerSquareMeter && <p role="alert" className="text-xs text-rose-200">Las unidades por m² deben ser mayores que cero.</p>}
-              {typeof count === 'number' && (
+              {countSummary && (
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  <Stat label="costo estimado" value={invalidPrice ? '—' : (count * unitPrice || 0).toLocaleString('es')} />
-                  {task.unit === 'ladrillos' && <Stat label="m² equivalentes" value={!invalidPerSquareMeter ? (count / perSquareMeter).toFixed(2) : '—'} />}
+                  <Stat label="costo estimado" value={costText} />
+                  {task.unit === 'ladrillos' && <Stat label="m² equivalentes" value={areaText} />}
                 </div>
               )}
             </div>
