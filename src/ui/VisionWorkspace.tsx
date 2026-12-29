@@ -886,7 +886,6 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
           </div>
         )}
         {source?.kind === 'image' && source.photoSample && <p className="text-sm text-muted"><strong className="text-ink">Sobre el ejemplo:</strong> {source.photoSample.note}</p>}
-        {task.type === 'exemplar' && <p className="text-sm text-muted">Rodea un solo objeto: el conteo empieza al soltar. Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
         <Steps steps={guideFor(task)} />
       </div>
 
