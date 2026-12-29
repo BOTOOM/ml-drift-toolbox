@@ -12,7 +12,7 @@ import { hasTemplateDetail, matchTemplate } from '../src/lib/template'
 import { countCrossings, speedKmh, Tracker, type CrossEvent } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
-import { buildTranslationPrompt, buildTranslationSystem, formatLlmError } from '../src/engines/llm'
+import { buildTranslationPrompt, buildTranslationSystem, createEngineManager, formatLlmError } from '../src/engines/llm'
 import { formatMicError } from '../src/ui/AudioWorkspace'
 import { summarizeTraffic, trafficCsv } from '../src/ui/analyzers'
 import { formatProgressText } from '../src/ui/common'
@@ -481,5 +481,128 @@ describe('error and progress formatting', () => {
     expect(formatMicError(new Error('Requested device not found'))).toMatch(/No se encontró ningún micrófono.*subir un archivo de audio o video/i)
     expect(formatMicError(new Error('Permission denied'))).toMatch(/no tiene permiso.*sube un archivo de audio o video/i)
     expect(formatMicError(new Error('TrackStartError: in use'))).toMatch(/ocupado.*sube un archivo de audio o video/i)
+  })
+})
+
+describe('LLM engine lifecycle', () => {
+  it('waits for in-flight conversation close before closing previous engine and creating the next one', async () => {
+    const events: string[] = []
+    let finishConvClose!: () => void
+    const convClosed = new Promise<void>((resolve) => {
+      finishConvClose = () => {
+        events.push('conv:qwen:closed')
+        resolve()
+      }
+    })
+    const manager = createEngineManager(
+      async (name: string) => {
+        events.push(`engine:${name}:created`)
+        return {
+          name,
+          async close() {
+            events.push(`engine:${name}:closed`)
+          },
+        }
+      },
+      async () => {
+        events.push('after-close')
+      },
+    )
+
+    const qwenConv = await manager.openConversation('qwen', ['qwen'], async (engine) => {
+      events.push(`conv:${engine.name}:created`)
+      return {
+        value: engine.name,
+        close: async () => {
+          events.push('conv:qwen:closing')
+          await convClosed
+        },
+      }
+    })
+
+    // Fire-and-forget close followed immediately by switching from Qwen3 to Gemma.
+    void qwenConv.close()
+    const gemmaConvPromise = manager.openConversation('gemma', ['gemma'], async (engine) => {
+      events.push(`conv:${engine.name}:created`)
+      return { value: engine.name, close: async () => { events.push('conv:gemma:closed') } }
+    })
+
+    await Promise.resolve()
+    // Engine must NOT close while its conversation is still closing.
+    expect(events).toEqual(['engine:qwen:created', 'conv:qwen:created', 'conv:qwen:closing'])
+
+    finishConvClose()
+    const gemmaConv = await gemmaConvPromise
+    expect(gemmaConv.value).toBe('gemma')
+    expect(events).toEqual([
+      'engine:qwen:created',
+      'conv:qwen:created',
+      'conv:qwen:closing',
+      'conv:qwen:closed',
+      'engine:qwen:closed',
+      'after-close',
+      'engine:gemma:created',
+      'conv:gemma:created',
+    ])
+  })
+
+  it('closes unclosed conversations before closing the engine on release or model switch', async () => {
+    const events: string[] = []
+    const manager = createEngineManager(
+      async (name: string) => ({
+        name,
+        async close() {
+          events.push(`engine:${name}:closed`)
+        },
+      }),
+      async () => {},
+    )
+
+    await manager.openConversation('qwen', ['qwen'], async () => ({
+      value: 'qwen-conv',
+      close: async () => {
+        events.push('conv:qwen:closed')
+      },
+    }))
+
+    await manager.release()
+    expect(events).toEqual(['conv:qwen:closed', 'engine:qwen:closed'])
+  })
+
+  it('serializes release behind an in-flight conversation creation', async () => {
+    const events: string[] = []
+    let finishCreate!: () => void
+    const createReady = new Promise<void>((resolve) => { finishCreate = resolve })
+    const manager = createEngineManager(
+      async (name: string) => ({
+        name,
+        async close() {
+          events.push(`engine:${name}:closed`)
+        },
+      }),
+      async () => {},
+    )
+
+    const opening = manager.openConversation('qwen', ['qwen'], async () => {
+      events.push('conv:qwen:creating')
+      await createReady
+      events.push('conv:qwen:created')
+      return {
+        value: 'qwen-conv',
+        close: async () => {
+          events.push('conv:qwen:closed')
+        },
+      }
+    })
+    const releasing = manager.release()
+
+    await Promise.resolve()
+    finishCreate()
+    await Promise.all([opening, releasing])
+    expect(events).toEqual(['conv:qwen:creating', 'conv:qwen:created', 'conv:qwen:closed', 'engine:qwen:closed'])
+  })
+
+  it('formats WebGPU device loss into an actionable Spanish message', () => {
+    expect(formatLlmError(new Error('WebGPU device was lost (reason: unknown)'), 'Gemma 4 E2B')).toMatch(/perdió el dispositivo WebGPU.*Gemma 4 E2B/i)
   })
 })

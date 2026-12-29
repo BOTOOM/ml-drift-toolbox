@@ -1,6 +1,6 @@
 import { Paperclip, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { buildTranslationPrompt, buildTranslationSystem, createChat, formatLlmError, type Chat } from '../engines/llm'
+import { buildTranslationPrompt, buildTranslationSystem, createChat, formatLlmError, releaseChatEngine, type Chat } from '../engines/llm'
 import { LLMS } from '../engines/models'
 import { subscribe, telemetry } from '../engines/runtime'
 import type { ChatExample } from '../tools/catalog'
@@ -37,8 +37,17 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
   const busy = phase !== 'idle'
 
   function reset() {
-    chat.current?.close()
+    const active = chat.current
     chat.current = null
+    return active?.close() ?? Promise.resolve()
+  }
+
+  function switchModel(nextModelId: string | null, nextCustom: File | null = null) {
+    void reset().then(() => releaseChatEngine())
+    setCustom(nextCustom)
+    if (nextModelId !== null) setModelId(nextModelId)
+    setError('')
+    setLastFailed(null)
   }
 
   useEffect(() => () => {
@@ -66,14 +75,14 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
     }
     try {
       // Each translation is independent, so earlier ones must not leak into it.
-      if (translator) reset()
+      if (translator) await reset()
       let current = chat.current
       if (!current) {
         setPhase('loading')
         const effectiveSystem = translator ? buildTranslationSystem(system, target) : system
         current = await createChat(custom ?? model, effectiveSystem, { translator })
         if (request.signal.aborted) {
-          current.close()
+          await current.close()
           return
         }
         chat.current = current
@@ -91,10 +100,13 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
           { role: 'assistant', text: current.spent ? 'Generación detenida.' : 'El modelo no generó respuesta. Intenta reformular la consulta.', stopped: true },
         ])
       }
-      if (current.spent && chat.current === current) reset()
+      if (current.spent && chat.current === current) await reset()
     } catch (e) {
       if (request.signal.aborted) return
-      reset()
+      await reset()
+      if (/device was lost|webgpu|out of memory|oom/i.test(e instanceof Error ? e.message : String(e))) {
+        await releaseChatEngine()
+      }
       setMessages((m) => m.slice(0, -1))
       setError(formatLlmError(e, custom?.name ?? model.label))
       setLastFailed(clean)
@@ -128,13 +140,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
               aria-label="Modelo local"
               value={modelId}
               disabled={busy}
-              onChange={(e) => {
-                reset()
-                setCustom(null)
-                setError('')
-                setLastFailed(null)
-                setModelId(e.target.value)
-              }}
+              onChange={(e) => switchModel(e.target.value, null)}
             >
               {LLMS.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.mb} MB</option>)}
             </select>
@@ -146,11 +152,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                     type="button"
                     disabled={busy}
                     className="cursor-pointer text-signal-ink underline-offset-4 hover:underline disabled:opacity-40"
-                    onClick={() => {
-                      reset()
-                      setCustom(null)
-                      setError('')
-                    }}
+                    onClick={() => switchModel(null, null)}
                   >
                     (volver al catálogo)
                   </button>
@@ -167,12 +169,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                 disabled={busy}
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null
-                  if (file) {
-                    reset()
-                    setError('')
-                    setLastFailed(null)
-                    setCustom(file)
-                  }
+                  if (file) switchModel(null, file)
                   e.target.value = ''
                 }}
               />
@@ -200,12 +197,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                     type="button"
                     disabled={busy}
                     className="cursor-pointer font-semibold text-signal-ink hover:underline disabled:opacity-40"
-                    onClick={() => {
-                      reset()
-                      setError('')
-                      setLastFailed(null)
-                      setModelId('gemma4')
-                    }}
+                    onClick={() => switchModel('gemma4', null)}
                   >
                     Seleccionar Gemma 4 E2B (descarga ~2 GB al usar)
                   </button>
