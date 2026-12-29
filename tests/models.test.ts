@@ -237,9 +237,45 @@ describe('chat loading and generation', () => {
     loadLiteRtLm.mockRejectedValueOnce(new Error('Runtime download failed')).mockResolvedValueOnce(undefined)
     createEngine.mockResolvedValue({ createConversation: async () => ({}) })
     const { createChat } = await import('../src/engines/llm')
-    await expect(createChat(model, 'Test')).rejects.toThrow(/No se pudo completar la respuesta.*Reintentar/)
+    await expect(createChat(model, 'Test')).rejects.toThrow(/No se pudo descargar Qwen3 0\.6B.*Reintentar/)
     await expect(createChat(model, 'Test')).resolves.toHaveProperty('send')
     expect(loadLiteRtLm).toHaveBeenCalledTimes(2)
+  })
+
+  it('distinguishes blocked model download errors from generation failures even after re-formatting', async () => {
+    vi.stubGlobal('location', { href: 'http://localhost/' })
+    loadLiteRtLm.mockResolvedValue(undefined)
+    createEngine.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const { createChat, formatLlmError } = await import('../src/engines/llm')
+    let downloadErr: unknown
+    try {
+      await createChat(model, 'Test')
+    } catch (e) {
+      downloadErr = e
+    }
+    const shownDownload = formatLlmError(downloadErr, model.label)
+    expect(shownDownload).toMatch(/No se pudo descargar Qwen3 0\.6B.*Tu mensaje se conservó.*Reintentar/i)
+    expect(shownDownload).not.toMatch(/No se pudo completar la respuesta/i)
+
+    createEngine.mockResolvedValueOnce({
+      createConversation: async () => ({
+        sendMessageStream: () => new ReadableStream({
+          start: (controller) => controller.error(new Error('Token id -1 is out of range. Vocab size is 262144')),
+        }),
+        close: async () => {},
+      }),
+      close: async () => {},
+    })
+    const chat = await createChat(model, 'Test')
+    let genErr: unknown
+    try {
+      await chat.send('Hola', () => {})
+    } catch (e) {
+      genErr = e
+    }
+    const shownGen = formatLlmError(genErr, model.label)
+    expect(shownGen).toMatch(/error interno de generación.*Tu mensaje se conservó.*Reintentar/i)
+    expect(shownGen).not.toMatch(/No se pudo descargar/i)
   })
 
   it('cancels a stalled stream and returns the partial reply', async () => {

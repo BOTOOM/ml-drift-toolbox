@@ -331,7 +331,11 @@ describe('error and progress formatting', () => {
   it('translates common LLM initialization failures into actionable messages', () => {
     expect(formatLlmError(new Error('No GPU adapter found.'))).toMatch(/WebGPU/i)
     expect(formatLlmError(new Error('WebGPU out of memory'), 'Gemma 4 E2B')).toMatch(/memoria.*Gemma 4 E2B/i)
-    expect(formatLlmError(new Error('Failed to fetch'), 'Qwen3 0.6B')).toMatch(/descargar Qwen3 0\.6B/i)
+    const downloadMsg = formatLlmError(new TypeError('Failed to fetch'), 'Qwen3 0.6B')
+    expect(downloadMsg).toMatch(/No se pudo descargar Qwen3 0\.6B.*Tu mensaje se conservó.*Reintentar/i)
+    // Calling formatLlmError a second time (e.g. in ChatWorkspace after loadEngine wraps it) must preserve the download message.
+    expect(formatLlmError(new Error(downloadMsg, { cause: new TypeError('Failed to fetch') }), 'Qwen3 0.6B')).toBe(downloadMsg)
+    expect(formatLlmError(new Error('net::ERR_BLOCKED_BY_CLIENT'), 'Gemma 4 E2B')).toMatch(/No se pudo descargar Gemma 4 E2B.*Reintentar/i)
     expect(formatLlmError(new Error('Token id -1 is out of range. Vocab size is 262144'), 'Gemma 4 E2B')).toMatch(/error interno de generación.*Reintentar.*Nueva conversación/i)
     expect(formatLlmError(new Error('Unexpected error'), 'Qwen3 0.6B')).toMatch(/No se pudo completar.*Tu mensaje se conservó.*Reintentar/i)
   })
