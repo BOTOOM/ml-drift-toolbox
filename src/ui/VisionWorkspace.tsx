@@ -5,6 +5,7 @@ import { nextFrame } from '../engines/runtime'
 import { formatMeasuredArea, formatMeasuredDistance, isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, polygonArea } from '../lib/analysis'
 import { correctExemplarMatch, manualMarkRadius, NO_CORRECTIONS, summarizeExemplarCount, type ExemplarCorrections } from '../lib/exemplarCorrections'
 import { canDragExemplar, isExemplarBox, isExemplarDrag } from '../lib/exemplarSelection'
+import { canDraw, drawTarget } from '../lib/canvasGesture'
 import { clampPoint, distance, isSelfIntersecting, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
 import type { Sample, VisionSample, VisionTask } from '../tools/catalog'
@@ -13,6 +14,7 @@ import { Button, Card, CopyButton, download, errorText, Field, fileButtonClass, 
 import { PHOTO_SAMPLES, sampleUrl, visionExamples, type PhotoSample, type VisionExample } from './samples'
 
 type Source = { kind: 'image'; url: string; photoSample?: PhotoSample; example?: VisionExample } | { kind: 'video'; url: string; example?: VisionExample } | { kind: 'camera'; stream: MediaStream }
+const EDIT_LABELS = { line: 'Mover línea', zone: 'Editar zona', exemplar: 'Rodear ejemplar' }
 type MeasureMode = 'reference' | 'distance' | 'area'
 type RunProgress = {
   state: 'running' | 'complete' | 'stopped'
@@ -81,7 +83,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     color: '#16a34a',
   })
   const [result, setResult] = useState<Result | null>(null)
-  const [touchSelectionArmed, setTouchSelectionArmed] = useState(false)
+  const [touchDrawArmed, setTouchDrawArmed] = useState(false)
   const [correctionHistory, setCorrectionHistory] = useState<ExemplarCorrections[]>([])
   const [status, setStatus] = useState('')
   const [stoppedWhileLoading, setStoppedWhileLoading] = useState(false)
@@ -116,10 +118,11 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
   const [unitPrice, setUnitPrice] = useState(1200)
   const [perSquareMeter, setPerSquareMeter] = useState(55)
   const countLine = task.type === 'detect' && !!task.line
+  const target = drawTarget(task)
   const photoExemplar = task.type === 'exemplar' && source?.kind === 'image'
   const automaticMatches = photoExemplar ? result?.exemplarMatches : undefined
   const corrections = correctionHistory.at(-1) ?? NO_CORRECTIONS
-  const correcting = automaticMatches !== undefined && !touchSelectionArmed
+  const correcting = automaticMatches !== undefined && !touchDrawArmed
   const scale = measurementScale(reference, referenceMeters)
   const points = mode === 'area' ? areaPoints : mode === 'distance' ? distancePoints : reference
   const examples = visionExamples(toolId)
@@ -190,7 +193,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
   }, [])
 
   const resetExemplarReview = useCallback(() => {
-    setTouchSelectionArmed(false)
+    setTouchDrawArmed(false)
     setCorrectionHistory([])
   }, [])
 
@@ -399,6 +402,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     setStoppedWhileLoading(false)
     setNeedsReanalysis(false)
     setRunning(true)
+    setTouchDrawArmed(false)
     const runSettings = settingsRef.current
     if (photoExemplar) {
       resetExemplarReview()
@@ -517,9 +521,8 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     return clampPoint({ x: ((e.clientX - r.left) / r.width) * width, y: ((e.clientY - r.top) / r.height) * height }, width, height)
   }
 
-  const needsDrag = task.type === 'exemplar' || (task.type === 'detect' && (task.line || task.zone === 'inside'))
+  const needsDrag = target !== null
   const tapMode = task.type === 'measure' || task.type === 'depth' || correcting
-  const scrollOnCanvas = photoExemplar ? !touchSelectionArmed : tapMode
 
   const showExemplar = useCallback((draft?: [Point, Point]) => {
     show(draft)
@@ -540,7 +543,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     if (!readyRef.current || (countLine && runRef.current)) return
     if (photoExemplar) {
       if (!e.isPrimary || e.button !== 0 || runRef.current || exemplarDragRef.current) return
-      if (canDragExemplar(e.pointerType, touchSelectionArmed)) {
+      if (canDragExemplar(e.pointerType, touchDrawArmed)) {
         exemplarDragRef.current = {
           pointerId: e.pointerId,
           start: toImage(e),
@@ -558,6 +561,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     }
     const p = toImage(e)
     if (needsDrag) {
+      if (!e.isPrimary || !canDraw(e.pointerType, touchDrawArmed)) return
       dragRef.current = p
       e.currentTarget.setPointerCapture(e.pointerId)
       if (source?.kind === 'image' && !countLine) {
@@ -611,12 +615,13 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     const exemplarDrag = exemplarDragRef.current
     if (exemplarDrag?.pointerId === e.pointerId) {
       exemplarDragRef.current = null
-      setTouchSelectionArmed(false)
+      setTouchDrawArmed(false)
       if (exemplarDrag.draft) showExemplar()
       return
     }
     const dragging = dragRef.current
     dragRef.current = null
+    if (dragging) setTouchDrawArmed(false)
     if (dragging && source?.kind === 'image' && !countLine) show()
   }
 
@@ -624,7 +629,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     const exemplarDrag = exemplarDragRef.current
     if (exemplarDrag?.pointerId === e.pointerId) {
       exemplarDragRef.current = null
-      setTouchSelectionArmed(false)
+      setTouchDrawArmed(false)
       const box = selectionBox(exemplarDrag.start, toImage(e))
       const moved = isExemplarDrag(exemplarDrag.client, { x: e.clientX, y: e.clientY })
       if (moved && isExemplarBox(box)) {
@@ -641,8 +646,10 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
       if (readyRef.current && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_TOLERANCE) placeTap(e)
       return
     }
+    if (!e.isPrimary) return
     const start = dragRef.current
     dragRef.current = null
+    if (start) setTouchDrawArmed(false)
     if (!start || !readyRef.current || (countLine && runRef.current)) return
     const end = toImage(e)
     if (distance(start, end) < 8) {
@@ -877,35 +884,43 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerCancel}
             onLostPointerCapture={photoExemplar ? onPointerCancel : undefined}
-            className={`relative max-h-[68vh] w-full object-contain ${scrollOnCanvas ? 'touch-pan-y' : 'touch-none'}`}
+            className={`relative max-h-[68vh] w-full object-contain ${touchDrawArmed ? 'touch-none' : 'touch-pan-y'}`}
             style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: (needsDrag && !(countLine && running)) || tapMode ? 'crosshair' : 'default' }}
           />
           {status && <div role="status" className="absolute bottom-0 left-0 bg-signal px-3 py-1.5 font-mono text-xs text-ink">{status}</div>}
         </div>
         </div>
+        {target && !photoExemplar && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant={touchDrawArmed ? 'active' : 'ghost'} disabled={!ready || (running && countLine)} onClick={() => setTouchDrawArmed(!touchDrawArmed)}>
+              {touchDrawArmed ? 'Cancelar' : EDIT_LABELS[target]}
+            </Button>
+            {touchDrawArmed && target !== 'exemplar' && <p role="status" className="text-sm text-muted">Arrastra sobre la imagen. Al soltar podrás volver a desplazarte.</p>}
+          </div>
+        )}
         {task.type === 'exemplar' && (
           <div className="space-y-2">
             {photoExemplar && (
               <div className="flex flex-wrap gap-2">
-                <Button variant={touchSelectionArmed ? 'active' : 'ghost'} disabled={!ready || running} onClick={() => setTouchSelectionArmed(!touchSelectionArmed)}>
-                  {touchSelectionArmed ? 'Cancelar selección' : marksRef.current.exemplar ? 'Cambiar ejemplar' : 'Rodear ejemplar'}
+                <Button variant={touchDrawArmed ? 'active' : 'ghost'} disabled={!ready || running} onClick={() => setTouchDrawArmed(!touchDrawArmed)}>
+                  {touchDrawArmed ? 'Cancelar selección' : marksRef.current.exemplar ? 'Cambiar ejemplar' : 'Rodear ejemplar'}
                 </Button>
                 {automaticMatches && (
                   <>
-                    <Button variant={correcting ? 'active' : 'ghost'} aria-pressed={correcting} onClick={() => setTouchSelectionArmed(false)}>Corregir marcas</Button>
-                    <Button disabled={touchSelectionArmed || !correctionHistory.length} onClick={() => setCorrectionHistory((history) => history.slice(0, -1))}>Deshacer corrección</Button>
-                    <Button disabled={touchSelectionArmed || !correctionHistory.length} onClick={() => setCorrectionHistory([])}>Restaurar estimación</Button>
+                    <Button variant={correcting ? 'active' : 'ghost'} aria-pressed={correcting} onClick={() => setTouchDrawArmed(false)}>Corregir marcas</Button>
+                    <Button disabled={touchDrawArmed || !correctionHistory.length} onClick={() => setCorrectionHistory((history) => history.slice(0, -1))}>Deshacer corrección</Button>
+                    <Button disabled={touchDrawArmed || !correctionHistory.length} onClick={() => setCorrectionHistory([])}>Restaurar estimación</Button>
                   </>
                 )}
               </div>
             )}
-            <p className="text-sm text-muted">{touchSelectionArmed
-              ? 'Arrastra desde una esquina del ejemplar hasta la opuesta. Al soltar, la foto vuelve a permitir el desplazamiento.'
+            <p className="text-sm text-muted">{touchDrawArmed
+              ? 'Arrastra desde una esquina del ejemplar hasta la opuesta. Al soltar podrás volver a desplazarte.'
               : photoExemplar
                 ? 'Con ratón, arrastra directamente sobre un objeto. En pantalla táctil, pulsa «Rodear ejemplar» o «Cambiar ejemplar» antes de arrastrar.'
-                : 'Rodea un solo objeto: el conteo empieza al soltar.'}</p>
+                : 'Rodea un solo objeto: el conteo empieza al soltar. En pantalla táctil, pulsa antes «Rodear ejemplar».'}</p>
             {correcting && <p className="text-sm text-muted">Toca un recuadro verde para quitar una coincidencia falsa. Toca un objeto sin marcar para añadir un punto azul; tócalo de nuevo para quitarlo.</p>}
-            {!correcting && !touchSelectionArmed && <p className="text-sm text-muted">Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
+            {!correcting && !touchDrawArmed && <p className="text-sm text-muted">Pulsa «Analizar» para usar una selección de ejemplo o repetir el conteo tras ajustar el parecido mínimo.</p>}
           </div>
         )}
         {source?.kind === 'video' && (
@@ -1119,10 +1134,10 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
                       settings.pixelsPerMeter === activeExample?.scalePxPerM ? 'Escala de referencia del ejemplo.' : 'Escala ingresada por el usuario.'}{' '}
                     La velocidad es aproximada: usa una cámara fija y calibra la escala sobre el plano de la vía. Deja la escala vacía para solo contar.
                   </p>
-                  <p className="text-xs text-muted">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo. El signo indica el lado hacia el que cruza el objeto.</p>
+                  <p className="text-xs text-muted">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo (en pantalla táctil, pulsa antes «Mover línea»). El signo indica el lado hacia el que cruza el objeto.</p>
                 </>
               )}
-              {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-muted">Arrastra sobre la imagen para dibujar la zona.</p>}
+              {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-muted">Arrastra sobre la imagen para dibujar la zona. En pantalla táctil, pulsa antes «Editar zona».</p>}
               {hasBackgroundColor && (
                 <Field label="Color de fondo">
                   <input type="color" value={settings.color} onChange={(e) => setSettings({ ...settings, color: e.target.value })} />
