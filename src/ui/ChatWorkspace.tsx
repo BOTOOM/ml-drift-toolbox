@@ -5,6 +5,7 @@ import { LLMS } from '../engines/models'
 import { subscribe, telemetry } from '../engines/runtime'
 import type { ChatExample } from '../tools/catalog'
 import { Button, Card, CopyButton, fileLabelFocus, formatProgressText, inputClass, ProgressBar, useDownloadProgress } from './common'
+import { FormattedText } from './FormattedText'
 
 const LANGUAGES = ['español', 'inglés', 'portugués', 'francés', 'alemán', 'italiano', 'chino', 'japonés']
 const MAX_ATTACH_CHARS = 8000
@@ -66,7 +67,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
     setError('')
     setLastFailed(null)
     setAttachmentNote('')
-    if (!isRetry) setDraft('')
+    if (!isRetry || draft.trim() === clean) setDraft('')
     setMessages((m) => (isRetry ? [...m, { role: 'assistant', text: '' }] : [...m, { role: 'user', text: clean }, { role: 'assistant', text: '' }]))
     let latest = ''
     const answer = (value: string) => {
@@ -104,10 +105,12 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
     } catch (e) {
       if (request.signal.aborted) return
       await reset()
-      if (/device was lost|webgpu|out of memory|oom/i.test(e instanceof Error ? e.message : String(e))) {
+      const errText = e instanceof Error ? e.message : String(e)
+      if (/device was lost|webgpu|out of memory|oom|token id|out of range|vocab size|sampler/i.test(errText)) {
         await releaseChatEngine()
       }
       setMessages((m) => m.slice(0, -1))
+      setDraft((currentDraft) => (currentDraft.trim() ? currentDraft : clean))
       setError(formatLlmError(e, custom?.name ?? model.label))
       setLastFailed(clean)
     } finally {
@@ -259,15 +262,17 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             return (
               <div
                 key={i}
-                className={`whitespace-pre-wrap break-words ${
+                className={`break-words ${
                   m.role === 'user'
-                    ? 'ml-auto max-w-[85%] bg-ink px-4 py-2.5 text-sm text-panel'
+                    ? 'ml-auto max-w-[85%] whitespace-pre-wrap bg-ink px-4 py-2.5 text-sm text-panel'
                     : m.stopped
-                      ? 'border-l-2 border-line pl-4 text-sm italic text-muted'
+                      ? 'whitespace-pre-wrap border-l-2 border-line pl-4 text-sm italic text-muted'
                       : 'max-w-[68ch] border-l-2 border-signal pl-4 text-base leading-relaxed'
                 }`}
               >
-                {m.text || (isPending ? (
+                {m.text ? (
+                  m.role === 'assistant' && !m.stopped ? <FormattedText text={m.text} /> : m.text
+                ) : (isPending ? (
                   <div className="space-y-1.5">
                     <span role="status" className="text-muted">
                       {phase === 'loading' ? `${progress ? formatProgressText(progress) : 'Cargando el modelo…'} La carga no se puede cancelar desde el chat.`
@@ -293,11 +298,16 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
         {error && (
           <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-danger bg-paper p-3 text-sm text-danger">
             <span role="alert" className="flex-1">{error}</span>
-            {lastFailed && (
-              <Button className="px-2.5 py-1 text-xs" disabled={busy || !gpuReady} onClick={() => void send(lastFailed, true)}>
-                <RotateCcw size={13} /> Reintentar
+            <div className="flex items-center gap-2">
+              {lastFailed && (
+                <Button className="px-2.5 py-1 text-xs" disabled={busy || !gpuReady} onClick={() => void send(lastFailed, true)}>
+                  <RotateCcw size={13} /> Reintentar
+                </Button>
+              )}
+              <Button className="px-2.5 py-1 text-xs" disabled={busy} onClick={clearAll}>
+                <Trash2 size={13} /> Nueva conversación
               </Button>
-            )}
+            </div>
           </div>
         )}
         {attachmentNote && <p className="mx-4 mb-2 text-xs text-signal-ink">{attachmentNote}</p>}

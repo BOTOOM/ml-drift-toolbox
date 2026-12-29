@@ -12,11 +12,12 @@ import { hasTemplateDetail, matchTemplate } from '../src/lib/template'
 import { countCrossings, speedKmh, Tracker, type CrossEvent } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
-import { buildTranslationPrompt, buildTranslationSystem, createEngineManager, formatLlmError } from '../src/engines/llm'
+import { buildConversationConfig, buildTranslationPrompt, buildTranslationSystem, createEngineManager, formatLlmError } from '../src/engines/llm'
 import { formatMicError } from '../src/ui/AudioWorkspace'
 import { summarizeTraffic, trafficCsv } from '../src/ui/analyzers'
 import { formatProgressText } from '../src/ui/common'
 import { cameraErrorMessage } from '../src/ui/VisionWorkspace'
+import { parseBlocks, parseInline } from '../src/ui/FormattedText'
 
 const box = (x: number, classId = 2) => ({ x, y: 0, w: 20, h: 20, score: 0.9, classId })
 
@@ -459,7 +460,8 @@ describe('error and progress formatting', () => {
     expect(formatLlmError(new Error('No GPU adapter found.'))).toMatch(/WebGPU/i)
     expect(formatLlmError(new Error('WebGPU out of memory'), 'Gemma 4 E2B')).toMatch(/memoria.*Gemma 4 E2B/i)
     expect(formatLlmError(new Error('Failed to fetch'), 'Qwen3 0.6B')).toMatch(/descargar Qwen3 0\.6B/i)
-    expect(formatLlmError(new Error('Unexpected error'))).toBe('Unexpected error')
+    expect(formatLlmError(new Error('Token id -1 is out of range. Vocab size is 262144'), 'Gemma 4 E2B')).toMatch(/error interno de generación.*Reintentar.*Nueva conversación/i)
+    expect(formatLlmError(new Error('Unexpected error'), 'Qwen3 0.6B')).toMatch(/No se pudo completar.*Tu mensaje se conservó.*Reintentar/i)
   })
 
   it('formats model download progress with and without total bytes', () => {
@@ -604,5 +606,60 @@ describe('LLM engine lifecycle', () => {
 
   it('formats WebGPU device loss into an actionable Spanish message', () => {
     expect(formatLlmError(new Error('WebGPU device was lost (reason: unknown)'), 'Gemma 4 E2B')).toMatch(/perdió el dispositivo WebGPU.*Gemma 4 E2B/i)
+  })
+
+  it('preserves native model sampler metadata for Gemma compatibility', () => {
+    const config = buildConversationConfig('System prompt')
+    expect(config).toEqual({
+      systemMessage: 'System prompt',
+      thinkingConfig: { enableThinking: false, thinkingTokenBudget: 0 },
+      sessionConfig: { maxOutputTokens: 1024 },
+    })
+    expect('samplerConfig' in config).toBe(false)
+  })
+})
+
+describe('FormattedText parser', () => {
+  it('parses bold, italic, and inline code without leaving literal asterisks', () => {
+    expect(parseInline('Revisa **cláusula 4**, *urgente* y `art. 12`.')).toEqual([
+      { kind: 'text', text: 'Revisa ' },
+      { kind: 'bold', text: 'cláusula 4' },
+      { kind: 'text', text: ', ' },
+      { kind: 'italic', text: 'urgente' },
+      { kind: 'text', text: ' y ' },
+      { kind: 'code', text: 'art. 12' },
+      { kind: 'text', text: '.' },
+    ])
+  })
+
+  it('parses headings, lists, and tables while keeping HTML and remote image syntax as plain text', () => {
+    const sample = [
+      '## Resumen',
+      '- **Punto 1**: verificar plazo',
+      '- <script>alert(1)</script> y ![foto](https://example.com/a.png)',
+      '',
+      '| Item | Estado |',
+      '| --- | --- |',
+      '| Entrega | **OK** |',
+    ].join('\n')
+    const blocks = parseBlocks(sample)
+    expect(blocks).toEqual([
+      { kind: 'heading', level: 2, text: 'Resumen' },
+      {
+        kind: 'ul',
+        items: [
+          '**Punto 1**: verificar plazo',
+          '<script>alert(1)</script> y ![foto](https://example.com/a.png)',
+        ],
+      },
+      {
+        kind: 'table',
+        headers: ['Item', 'Estado'],
+        rows: [['Entrega', '**OK**']],
+      },
+    ])
+    expect(parseInline('<script>alert(1)</script> ![foto](https://example.com/a.png)')).toEqual([
+      { kind: 'text', text: '<script>alert(1)</script> ![foto](https://example.com/a.png)' },
+    ])
   })
 })
