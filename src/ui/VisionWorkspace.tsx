@@ -544,7 +544,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           {task.type !== 'measure' && <div className="flex grow gap-2 *:flex-1 sm:ml-auto sm:grow-0 sm:*:min-w-40">
             {running ? (
               <Button variant="primary" onClick={stopAnalysis}>
-                {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener análisis
+                {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} <span>Detener<span className="max-sm:sr-only"> análisis</span></span>
               </Button>
             ) : (
               <Button variant="primary" onClick={run} disabled={!canAnalyze}>

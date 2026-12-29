@@ -74,10 +74,10 @@ function TelemetryBar() {
   const autoLabel = t.webGpu === 'available' ? 'Auto (WebGPU)' : t.webGpu === 'checking' ? 'Auto' : 'Auto (WASM)'
   const webGpuUnavailable = t.webGpu === 'not-supported' || t.webGpu === 'no-adapter'
   return (
-    <div className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 font-mono text-xs ${t.progress ? 'w-full sm:w-auto' : ''}`}>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 font-mono text-xs">
       {t.progress ? (
-        <div className="w-60 min-w-0 max-w-full" role="status">
-          <div className="truncate">
+        <div className="w-[26rem] min-w-0 max-w-full max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:w-auto max-sm:border-t max-sm:border-ink max-sm:bg-paper max-sm:px-4 max-sm:pt-2 max-sm:pb-3" role="status">
+          <div>
             Descargando {t.progress.label} · {formatMb(t.progress.loaded)}
             {percent !== null ? ` / ${formatMb(t.progress.total)} MB (${percent.toFixed(0)}%)` : ' MB'}
           </div>
