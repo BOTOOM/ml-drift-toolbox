@@ -14,6 +14,7 @@ import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
 import { formatLlmError } from '../src/engines/llm'
 import { formatProgressText } from '../src/ui/common'
+import { cameraErrorMessage } from '../src/ui/VisionWorkspace'
 
 const box = (x: number, classId = 2) => ({ x, y: 0, w: 20, h: 20, score: 0.9, classId })
 
@@ -389,6 +390,23 @@ describe('generation guard', () => {
 })
 
 describe('error and progress formatting', () => {
+  it.each([
+    new DOMException('', 'NotFoundError'),
+    { name: 'DevicesNotFoundError' },
+    new Error('Requested device not found'),
+    'No camera detected',
+  ])('offers to upload media when the camera is missing (%s)', (error) => {
+    expect(cameraErrorMessage(error)).toBe('No se encontró ninguna cámara disponible. Puedes cargar una foto o un video para analizar.')
+  })
+
+  it.each(['NotAllowedError', 'PermissionDeniedError'])('explains how to proceed when access is denied (%s)', (name) => {
+    expect(cameraErrorMessage(new DOMException('', name))).toBe('Permiso de cámara denegado. Autoriza el acceso o carga una foto o un video para analizar.')
+  })
+
+  it('preserves details for other camera failures', () => {
+    expect(cameraErrorMessage(new Error('Unexpected error'))).toBe('No se pudo abrir la cámara: Unexpected error')
+  })
+
   it('translates common LLM initialization failures into actionable messages', () => {
     expect(formatLlmError(new Error('No GPU adapter found.'))).toMatch(/WebGPU/i)
     expect(formatLlmError(new Error('WebGPU out of memory'), 'Gemma 4 E2B')).toMatch(/memoria.*Gemma 4 E2B/i)

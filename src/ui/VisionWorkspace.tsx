@@ -78,6 +78,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<RunProgress | null>(null)
+  const [needsReanalysis, setNeedsReanalysis] = useState(false)
   const [videoDuration, setVideoDuration] = useState<number | null>(null)
   const [videoTime, setVideoTime] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -182,28 +183,33 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     setCorrectionHistory([])
   }, [])
 
+  const clearAnalysis = useCallback(() => {
+    sessionRef.current = null
+    reportedEventsRef.current = 0
+    setResult(null)
+    setProgress(null)
+  }, [])
+
   const clearFrame = useCallback(() => {
     stop(false)
+    clearAnalysis()
+    setNeedsReanalysis(false)
     readyRef.current = false
     setReady(false)
     previewRef.current = true
-    sessionRef.current = null
-    reportedEventsRef.current = 0
     frameRef.current.width = EMPTY_SIZE.width
     frameRef.current.height = EMPTY_SIZE.height
     setSize(EMPTY_SIZE)
     marksRef.current = defaultMarks(0, 0)
     dragRef.current = null
     tapRef.current = null
-    setResult(null)
     resetExemplarReview()
-    setProgress(null)
     setVideoDuration(null)
     setVideoTime(0)
     setPlaying(false)
     resetMeasurement()
     show()
-  }, [resetExemplarReview, resetMeasurement, show, stop])
+  }, [clearAnalysis, resetExemplarReview, resetMeasurement, show, stop])
 
   const open = useCallback((next: Source | null) => {
     sourceRequest.current++
@@ -380,6 +386,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     }
     setError('')
     setStoppedWhileLoading(false)
+    setNeedsReanalysis(false)
     setRunning(true)
     const runSettings = settingsRef.current
     if (photoExemplar) {
@@ -388,10 +395,8 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
       show()
     }
     if (source.kind === 'video' || countLine) {
+      clearAnalysis()
       setProgress({ state: 'running', time: 0, duration, pixelsPerMeter: runSettings.pixelsPerMeter })
-      sessionRef.current = null
-      reportedEventsRef.current = 0
-      setResult(null)
     }
     let complete = false
     try {
@@ -485,7 +490,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
       }
       open({ kind: 'camera', stream })
     } catch (e) {
-      if (sourceRequest.current === request) setError(`No se pudo abrir la cámara: ${errorText(e)}`)
+      if (sourceRequest.current === request) setError(cameraErrorMessage(e))
     }
   }
 
@@ -503,6 +508,14 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
 
   const needsDrag = (task.type === 'exemplar' && !correcting) || (task.type === 'detect' && (task.line || task.zone === 'inside'))
   const tapMode = task.type === 'measure' || task.type === 'depth' || correcting
+
+  function invalidateTrafficAnalysis() {
+    if (!progress && !result) return
+    clearAnalysis()
+    setStoppedWhileLoading(false)
+    setNeedsReanalysis(true)
+    show()
+  }
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
     if (!readyRef.current || (countLine && runRef.current)) return
@@ -581,7 +594,8 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     }
     if (countLine) {
       marksRef.current.line = [start, end]
-      show()
+      if (progress || result) invalidateTrafficAnalysis()
+      else show()
       return
     }
     const box = selectionBox(start, end)
@@ -789,6 +803,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
           </div>}
         </div>
         {stoppedWhileLoading && <p role="status" className="border-l-2 border-ink bg-panel p-3 text-sm">Análisis detenido. La carga del modelo continúa en segundo plano.</p>}
+        {needsReanalysis && <p role="status" className="border-l-2 border-signal bg-panel p-3 text-sm">Línea o calibración modificada. Vuelve a ejecutar Analizar para actualizar resultados y CSV.</p>}
         {error && <p role="alert" className="border-l-2 border-danger bg-panel p-3 text-sm text-danger">{error}</p>}
         <div className="bg-screen">
         <div className="flex items-center justify-between gap-3 border-b border-white/15 px-3 py-1.5 font-mono text-[11px] tracking-wider text-white/60 uppercase max-sm:hidden">
@@ -1022,7 +1037,10 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
                       value={settings.pixelsPerMeter || ''}
                       disabled={running}
                       onChange={(e) => {
-                        setSettings({ ...settings, pixelsPerMeter: Number(e.target.value) })
+                        const pixelsPerMeter = Number(e.target.value)
+                        if (runRef.current || pixelsPerMeter === settingsRef.current.pixelsPerMeter) return
+                        setSettings((current) => ({ ...current, pixelsPerMeter }))
+                        invalidateTrafficAnalysis()
                       }}
                     />
                   </Field>
@@ -1069,6 +1087,18 @@ function guideFor(task: VisionTask) {
   if (task.type === 'detect' && task.line) return [load, 'Arrastra para colocar la línea', 'Pulsa «Analizar»']
   if (task.type === 'detect' && task.zone === 'inside') return [load, 'Arrastra para dibujar la zona', 'Vigila las alertas']
   return [load, 'Pulsa «Analizar»', 'Revisa y guarda el resultado']
+}
+
+export function cameraErrorMessage(error: unknown) {
+  const name = error && typeof error === 'object' && 'name' in error ? error.name : undefined
+  const message = errorText(error)
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || /requested device not found|no camera/i.test(message)) {
+    return 'No se encontró ninguna cámara disponible. Puedes cargar una foto o un video para analizar.'
+  }
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Permiso de cámara denegado. Autoriza el acceso o carga una foto o un video para analizar.'
+  }
+  return `No se pudo abrir la cámara: ${message}`
 }
 
 function validDuration(duration: number) {
