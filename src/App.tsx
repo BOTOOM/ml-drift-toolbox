@@ -133,7 +133,8 @@ export function App() {
   const revealOnReturn = useRef(false)
   const tool = TOOLS.find((t) => hash === `#/t/${t.id}`)
   const matching = searchTools(query)
-  const counts: Record<AreaFilter, number> = { all: matching.length, civil: 0, sst: 0, meca: 0, ambiente: 0, cocina: 0, legal: 0, lenguaje: 0, diaria: 0 }
+  const counts = Object.fromEntries(areaFilters.map(({ id }) => [id, 0])) as Record<AreaFilter, number>
+  counts.all = matching.length
   for (const item of matching) counts[item.area]++
   const visible = area === 'all' ? matching : matching.filter((item) => item.area === area)
   const activeArea = areaFilters.find((item) => item.id === area)!

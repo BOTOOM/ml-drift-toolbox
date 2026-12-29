@@ -13,6 +13,15 @@ const FILES: Record<Exclude<Sample, 'documento'>, string> = {
   comida: 'comida.jpg',
   trafico: 'trafico.webm',
   conversacion: 'conversacion.mp3',
+  ganado: 'ganado.jpg',
+  portada: 'portada.jpg',
+  semillero: 'semillero.png',
+  siembra: 'siembra.png',
+  bultos: 'bultos.png',
+  guia: 'guia.png',
+  inventario: 'inventario.png',
+  lectura: 'lectura.png',
+  historia: 'historia.png',
 }
 
 function sampleReceipt(): string {

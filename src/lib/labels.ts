@@ -9,7 +9,7 @@ export const COCO = [
   'tostadora', 'fregadero', 'refrigerador', 'libro', 'reloj', 'florero', 'tijeras', 'oso de peluche', 'secador', 'cepillo de dientes',
 ]
 
-export const CLASS = { person: 0, bicycle: 1, car: 2, motorcycle: 3, bus: 5, truck: 7 }
+export const CLASS = { person: 0, bicycle: 1, car: 2, motorcycle: 3, bus: 5, truck: 7, horse: 17, sheep: 18, cow: 19 }
 
 export const CITYSCAPES: { name: string; color: [number, number, number] }[] = [
   { name: 'vía', color: [128, 64, 128] },

@@ -7,6 +7,8 @@ import { context, heat, makeCanvas, type Frame } from '../lib/image'
 import { CITYSCAPES, CLASS, COCO } from '../lib/labels'
 import { findRegions } from '../lib/regions'
 import { gray, hasTemplateDetail, matchTemplate } from '../lib/template'
+import { dominantColors, greenPatches, markExposure, portraitMargins } from '../lib/frameAnalysis'
+import { joinRows, worksheet } from '../lib/worksheets'
 import { anchor, countCrossings, speedKmh, Tracker, type CrossEvent } from '../lib/tracker'
 import type { VisionTask } from '../tools/catalog'
 
@@ -40,6 +42,27 @@ export interface FrameInfo {
 export type Analyzer = (frame: Frame, output: CanvasRenderingContext2D, info: FrameInfo) => Promise<Result>
 
 const PALETTE = ['#22d3ee', '#a3e635', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185', '#34d399']
+const percent = (fraction: number) => `${(fraction * 100).toFixed(1)}%`
+
+function thirds(ctx: CanvasRenderingContext2D, horizontal: boolean) {
+  const { width, height } = ctx.canvas
+  ctx.save()
+  ctx.strokeStyle = '#ffffffcc'
+  ctx.shadowColor = '#000'
+  ctx.shadowBlur = 3
+  ctx.lineWidth = Math.max(1, width / 600)
+  ctx.beginPath()
+  for (const fraction of [1 / 3, 2 / 3]) {
+    ctx.moveTo(width * fraction, 0)
+    ctx.lineTo(width * fraction, height)
+    if (horizontal) {
+      ctx.moveTo(0, height * fraction)
+      ctx.lineTo(width, height * fraction)
+    }
+  }
+  ctx.stroke()
+  ctx.restore()
+}
 
 export function drawCanvasLabel(ctx: CanvasRenderingContext2D, label: string, preferred: Point, color: string, occupied?: Box[]) {
   const unit = Math.min(Math.max(1, ctx.canvas.width / 640), ctx.canvas.height / 16)
@@ -224,6 +247,37 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       matches.forEach((m, i) => drawBox(ctx, { x: m.x / sx, y: m.y / sy, w: m.w / sx, h: m.h / sy }, `${i + 1}`, '#a3e635'))
       return { stats: [{ label: 'coincidencias visuales estimadas', value: matches.length }], items: [`Posibles ${task.unit}; verifica las coincidencias antes de usar el conteo.`] }
     }
+  } else if (task.type === 'pixels') {
+    session.analyze = async (frame, ctx) => {
+      const { width, height } = frame
+      const image = context(frame).getImageData(0, 0, width, height)
+      if (task.mode === 'exposure') {
+        const { shadows, highlights } = markExposure(image.data)
+        ctx.putImageData(image, 0, 0)
+        return {
+          stats: [{ label: 'sombras', value: percent(shadows / (width * height)) }, { label: 'luces', value: percent(highlights / (width * height)) }],
+          items: ['Azul: los tres canales RGB ≤ 5. Rojo: los tres ≥ 250. Comprueba si querías conservar detalle en esas zonas.'],
+        }
+      }
+      if (task.mode === 'palette') {
+        const colors = dominantColors(image.data)
+        if (!colors.length) return { stats: [], items: ['La imagen es transparente. Prueba otra toma.'] }
+        colors.forEach(({ hex }, i) => {
+          ctx.fillStyle = hex
+          ctx.fillRect(i * width / colors.length, height * 0.9, width / colors.length + 1, height * 0.1)
+        })
+        return {
+          stats: [], items: ['De izquierda a derecha: tonos medios de los grupos RGB más frecuentes y su proporción en la imagen.'],
+          text: colors.map(({ hex, fraction }) => `${hex} · ${percent(fraction)}`).join('\n'),
+        }
+      }
+      const { regions, fraction } = greenPatches(image.data, width, height)
+      regions.forEach((box, i) => drawBox(ctx, box, String(i + 1), '#facc15'))
+      return {
+        stats: [{ label: 'grupos verdes', value: regions.length }, { label: 'cobertura verde', value: percent(fraction) }],
+        items: ['Se cuentan manchas verdes de al menos el 0,1 % del encuadre. Las hojas que se tocan pueden formar un solo grupo. Usa un fondo sin verde.'],
+      }
+    }
   } else if (task.type === 'depth') {
     const estimate = await loadDepth()
     session.analyze = async (frame, ctx) => {
@@ -251,6 +305,17 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     const segment = await loadSelfieSegmenter()
     session.analyze = async (frame, ctx, { settings }) => {
       const map = await segment(frame)
+      if (task.effect === 'stats') {
+        const { left, right } = portraitMargins(map.classes, map.width)
+        thirds(ctx, false)
+        const hint = !map.classes.some(Boolean) ? 'No se detectó una persona.'
+          : Math.abs(left - right) < 0.03 ? 'Ambos lados tienen una ocupación similar.'
+          : `El tercio ${left < right ? 'izquierdo' : 'derecho'} tiene menos silueta; prueba el título allí.`
+        return {
+          stats: [{ label: 'persona en tercio izquierdo', value: percent(left) }, { label: 'persona en tercio derecho', value: percent(right) }],
+          items: [hint, 'La segmentación solo tiene en cuenta personas. Revisa el resto del fondo.'],
+        }
+      }
       const mask = makeCanvas(map.width, map.height)
       const mc = context(mask)
       const image = mc.createImageData(map.width, map.height)
@@ -326,6 +391,22 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     const detect = await loadFaceDetector()
     session.analyze = async (frame, ctx, { settings }) => {
       const faces = await detect(frame, settings.threshold)
+      if (task.effect === 'thirds') {
+        thirds(ctx, true)
+        const items = faces.map((face, i) => {
+          const x = face.x + face.w / 2
+          const y = face.y + face.h / 2
+          const dx = (x < frame.width / 2 ? 1 : 2) * frame.width / 3 - x
+          const dy = (y < frame.height / 2 ? 1 : 2) * frame.height / 3 - y
+          drawBox(ctx, face, String(i + 1), '#22d3ee')
+          ctx.beginPath()
+          ctx.moveTo(x, y)
+          ctx.lineTo(x + dx, y + dy)
+          ctx.stroke()
+          return `Rostro ${i + 1}: ${Math.round(Math.hypot(dx, dy))} px del cruce más cercano.`
+        })
+        return { stats: [{ label: 'rostros', value: faces.length }], items: items.length ? items : ['Sin rostros. Prueba un retrato frontal bien iluminado.'] }
+      }
       for (const f of faces) {
         if (task.effect === 'blur') {
           ctx.save()
@@ -344,6 +425,7 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     session.analyze = async (frame, ctx, { onStatus }) => {
       const lines = await read(frame, (done, total) => onStatus(`Leyendo línea ${done} de ${total}`))
       lines.forEach((l) => drawBox(ctx, l.box, '', '#22d3ee'))
+      if (task.post !== 'plate' && task.post !== 'total' && task.post !== 'text') return worksheet(task.post, joinRows(lines))
       const texts = lines.map((l) => l.text)
       const plates = task.post === 'plate' ? findPlates(texts) : []
       const amounts = task.post === 'total' ? extractAmounts(texts) : []
