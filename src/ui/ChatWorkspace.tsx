@@ -1,9 +1,11 @@
 import { Paperclip, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { createChat, formatLlmError, type Chat } from '../engines/llm'
+import { buildTranslationPrompt, buildTranslationSystem, createChat, formatLlmError, releaseChatEngine, type Chat } from '../engines/llm'
 import { LLMS } from '../engines/models'
 import { subscribe, telemetry } from '../engines/runtime'
+import type { ChatExample } from '../tools/catalog'
 import { Button, Card, CopyButton, fileLabelFocus, formatProgressText, inputClass, useDownloadProgress } from './common'
+import { FormattedText } from './FormattedText'
 
 const LANGUAGES = ['español', 'inglés', 'portugués', 'francés', 'alemán', 'italiano', 'chino', 'japonés']
 const MAX_ATTACH_CHARS = 8000
@@ -15,7 +17,7 @@ interface ChatMessage {
   stopped?: boolean
 }
 
-export function ChatWorkspace({ system, starters, translator }: { system: string; starters: string[]; translator?: boolean }) {
+export function ChatWorkspace({ system, starters, translator }: { system: string; starters: ChatExample[]; translator?: boolean }) {
   const [modelId, setModelId] = useState(LLMS[0].id)
   const [custom, setCustom] = useState<File | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -36,8 +38,17 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
   const busy = phase !== 'idle'
 
   function reset() {
-    chat.current?.close()
+    const active = chat.current
     chat.current = null
+    return active?.close() ?? Promise.resolve()
+  }
+
+  function switchModel(nextModelId: string | null, nextCustom: File | null = null) {
+    void reset().then(() => releaseChatEngine())
+    setCustom(nextCustom)
+    if (nextModelId !== null) setModelId(nextModelId)
+    setError('')
+    setLastFailed(null)
   }
 
   useEffect(() => () => {
@@ -56,7 +67,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
     setError('')
     setLastFailed(null)
     setAttachmentNote('')
-    if (!isRetry) setDraft('')
+    if (!isRetry || draft.trim() === clean) setDraft('')
     setMessages((m) => (isRetry ? [...m, { role: 'assistant', text: '' }] : [...m, { role: 'user', text: clean }, { role: 'assistant', text: '' }]))
     let latest = ''
     const answer = (value: string) => {
@@ -65,20 +76,21 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
     }
     try {
       // Each translation is independent, so earlier ones must not leak into it.
-      if (translator) reset()
+      if (translator) await reset()
       let current = chat.current
       if (!current) {
         setPhase('loading')
-        current = await createChat(custom ?? model, system)
+        const effectiveSystem = translator ? buildTranslationSystem(system, target) : system
+        current = await createChat(custom ?? model, effectiveSystem, { translator })
         if (request.signal.aborted) {
-          current.close()
+          await current.close()
           return
         }
         chat.current = current
       }
       setPhase('generating')
       try {
-        await current.send(translator ? `Traduce al ${target}:\n${clean}` : clean, answer)
+        await current.send(translator ? buildTranslationPrompt(clean, target) : clean, answer)
       } catch (e) {
         if (!current.spent) throw e
       }
@@ -89,11 +101,16 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
           { role: 'assistant', text: current.spent ? 'Generación detenida.' : 'El modelo no generó respuesta. Intenta reformular la consulta.', stopped: true },
         ])
       }
-      if (current.spent && chat.current === current) reset()
+      if (current.spent && chat.current === current) await reset()
     } catch (e) {
       if (request.signal.aborted) return
-      reset()
+      await reset()
+      const errText = e instanceof Error ? e.message : String(e)
+      if (/device was lost|webgpu|out of memory|oom|token id|out of range|vocab size|sampler/i.test(errText)) {
+        await releaseChatEngine()
+      }
       setMessages((m) => m.slice(0, -1))
+      setDraft((currentDraft) => (currentDraft.trim() ? currentDraft : clean))
       setError(formatLlmError(e, custom?.name ?? model.label))
       setLastFailed(clean)
     } finally {
@@ -126,13 +143,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
               aria-label="Modelo local"
               value={modelId}
               disabled={busy}
-              onChange={(e) => {
-                reset()
-                setCustom(null)
-                setError('')
-                setLastFailed(null)
-                setModelId(e.target.value)
-              }}
+              onChange={(e) => switchModel(e.target.value, null)}
             >
               {LLMS.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.mb} MB</option>)}
             </select>
@@ -144,11 +155,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                     type="button"
                     disabled={busy}
                     className="cursor-pointer text-cyan-300 hover:underline disabled:opacity-40"
-                    onClick={() => {
-                      reset()
-                      setCustom(null)
-                      setError('')
-                    }}
+                    onClick={() => switchModel(null, null)}
                   >
                     (volver al catálogo)
                   </button>
@@ -165,12 +172,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                 disabled={busy}
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null
-                  if (file) {
-                    reset()
-                    setError('')
-                    setLastFailed(null)
-                    setCustom(file)
-                  }
+                  if (file) switchModel(null, file)
                   e.target.value = ''
                 }}
               />
@@ -185,7 +187,36 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                   : 'Sin adaptador WebGPU activo: el chat local requiere Chrome o Edge con aceleración por hardware. Las herramientas de visión y audio sí funcionan en CPU.'}
               </p>
             )}
-            <p className="text-xs text-slate-500">Los modelos pequeños pueden equivocarse. Verifica cifras, normas y textos legales.</p>
+            {!custom && (
+              <div className={`space-y-2 rounded-xl border p-3 text-xs ${
+                modelId === 'gemma4'
+                  ? 'border-slate-700 bg-slate-800/50 text-slate-300'
+                  : 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+              }`}>
+                <p>
+                  {modelId === 'gemma4'
+                    ? 'Gemma 4 E2B (~2 GB): mejor precisión en traducción y reglas estrictas. Solo se descarga al enviar tu primer mensaje.'
+                    : modelId === 'smollm'
+                      ? 'SmolLM2 135M es solo para pruebas básicas: suele fallar en español, traducciones y formatos estrictos.'
+                      : translator
+                        ? 'Qwen3 0.6B (614 MB) es ligero, pero puede mezclar idiomas (sobre todo al portugués) o añadir detalles. Para traducciones más fieles, puedes elegir Gemma 4 E2B (~2 GB, solo se descarga al traducir).'
+                        : 'Qwen3 0.6B (614 MB) es rápido para consultas simples, pero puede omitir reglas estrictas (tablas, conteos o cláusulas). Para tareas exigentes, puedes elegir Gemma 4 E2B (~2 GB, solo se descarga al enviar).'}
+                </p>
+                {modelId !== 'gemma4' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="cursor-pointer font-medium text-cyan-300 hover:underline disabled:opacity-40"
+                    onClick={() => switchModel('gemma4', null)}
+                  >
+                    Seleccionar Gemma 4 E2B (descarga ~2 GB al usar)
+                  </button>
+                )}
+              </div>
+            )}
+            <p className="text-xs text-slate-400">
+              Todas las respuestas vienen del modelo local sin plantillas ni resultados simulados. Verifica cifras, normas y textos legales.
+            </p>
           </div>
         </Card>
       </div>
@@ -203,20 +234,25 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
         )}
         <div className="flex-1 space-y-3 overflow-auto p-4">
           {messages.length === 0 && (
-            <div className="space-y-2">
-              <p className="text-sm text-slate-400">Prueba con:</p>
-              <div className="flex flex-wrap gap-2">
-                {starters.map((s) => (
-                  <Button
-                    key={s}
-                    className="text-left"
+            <div className="space-y-2.5">
+              <p className="text-sm text-slate-400">Elige un ejemplo listo para probar o escribe el tuyo:</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {starters.map((example) => (
+                  <button
+                    key={example.label}
+                    type="button"
+                    disabled={busy}
                     onClick={() => {
-                      setDraft(s)
+                      if (translator && example.target) setTarget(example.target)
+                      setDraft(example.prompt)
+                      setAttachmentNote('')
                       textareaRef.current?.focus()
                     }}
+                    className="cursor-pointer rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-left transition hover:border-cyan-400/50 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {s}
-                  </Button>
+                    <span className="block text-sm font-medium text-slate-100">{example.label}</span>
+                    <span className="mt-0.5 block text-xs text-slate-400">{example.description}</span>
+                  </button>
                 ))}
               </div>
             </div>
@@ -228,15 +264,17 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             return (
               <div
                 key={i}
-                className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${
+                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${
                   m.role === 'user'
-                    ? 'ml-auto bg-cyan-400/15 text-cyan-50'
+                    ? 'ml-auto whitespace-pre-wrap bg-cyan-400/15 text-cyan-50'
                     : m.stopped
-                      ? 'bg-slate-800/60 italic text-slate-400'
+                      ? 'whitespace-pre-wrap bg-slate-800/60 italic text-slate-400'
                       : 'bg-slate-800 text-slate-200'
                 }`}
               >
-                {m.text || (isPending ? (
+                {m.text ? (
+                  m.role === 'assistant' && !m.stopped ? <FormattedText text={m.text} /> : m.text
+                ) : (isPending ? (
                   <div className="space-y-1.5">
                     <span role="status" className="text-slate-300">
                       {phase === 'loading' ? `${progress ? formatProgressText(progress) : 'Cargando el modelo…'} La carga no se puede cancelar desde el chat.`
@@ -262,11 +300,16 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
         {error && (
           <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">
             <span role="alert" className="flex-1">{error}</span>
-            {lastFailed && (
-              <Button className="px-2.5 py-1 text-xs" disabled={busy || !gpuReady} onClick={() => void send(lastFailed, true)}>
-                <RotateCcw size={13} /> Reintentar
+            <div className="flex items-center gap-2">
+              {lastFailed && (
+                <Button className="px-2.5 py-1 text-xs" disabled={busy || !gpuReady} onClick={() => void send(lastFailed, true)}>
+                  <RotateCcw size={13} /> Reintentar
+                </Button>
+              )}
+              <Button className="px-2.5 py-1 text-xs" disabled={busy} onClick={clearAll}>
+                <Trash2 size={13} /> Nueva conversación
               </Button>
-            )}
+            </div>
           </div>
         )}
         {attachmentNote && <p className="mx-4 mb-2 text-xs text-amber-300">{attachmentNote}</p>}

@@ -11,8 +11,12 @@ import { hasTemplateDetail, matchTemplate } from '../src/lib/template'
 import { countCrossings, speedKmh, Tracker } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
-import { formatLlmError } from '../src/engines/llm'
+import { buildConversationConfig, buildTranslationPrompt, buildTranslationSystem, createEngineManager, formatLlmError } from '../src/engines/llm'
+import { formatMicError } from '../src/ui/AudioWorkspace'
 import { formatProgressText } from '../src/ui/common'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { FormattedText, parseBlocks, parseInline } from '../src/ui/FormattedText'
 
 const box = (x: number, classId = 2) => ({ x, y: 0, w: 20, h: 20, score: 0.9, classId })
 
@@ -38,10 +42,29 @@ describe('catalog', () => {
     expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: 'comida' })
   })
 
-  it('provides a bundled sample for every audio tool', () => {
+  it('provides labeled domain-specific examples for every audio and chat tool', () => {
     const audioTools = TOOLS.filter((t) => t.kind === 'audio')
     expect(audioTools.length).toBeGreaterThan(0)
-    for (const tool of audioTools) expect(tool.sample).toBeTruthy()
+    for (const tool of audioTools) {
+      expect(tool.sample).toBeTruthy()
+      expect(tool.examples?.length).toBeGreaterThan(0)
+      for (const ex of tool.examples ?? []) {
+        expect(ex.label.trim().length).toBeGreaterThan(0)
+        expect(ex.description.trim().length).toBeGreaterThan(0)
+      }
+    }
+    const chatTools = TOOLS.filter((t) => t.kind === 'chat')
+    expect(chatTools.length).toBeGreaterThan(0)
+    for (const tool of chatTools) {
+      expect(tool.starters.length).toBeGreaterThanOrEqual(3)
+      for (const ex of tool.starters) {
+        expect(ex.label.trim().length).toBeGreaterThan(0)
+        expect(ex.description.trim().length).toBeGreaterThan(0)
+        expect(ex.prompt.trim().length).toBeGreaterThan(30)
+        expect(ex.prompt.trim().endsWith(':')).toBe(false)
+        if (tool.translator) expect(ex.target).toBeTruthy()
+      }
+    }
   })
 })
 
@@ -308,12 +331,234 @@ describe('error and progress formatting', () => {
   it('translates common LLM initialization failures into actionable messages', () => {
     expect(formatLlmError(new Error('No GPU adapter found.'))).toMatch(/WebGPU/i)
     expect(formatLlmError(new Error('WebGPU out of memory'), 'Gemma 4 E2B')).toMatch(/memoria.*Gemma 4 E2B/i)
-    expect(formatLlmError(new Error('Failed to fetch'), 'Qwen3 0.6B')).toMatch(/descargar Qwen3 0\.6B/i)
-    expect(formatLlmError(new Error('Unexpected error'))).toBe('Unexpected error')
+    const downloadMsg = formatLlmError(new TypeError('Failed to fetch'), 'Qwen3 0.6B')
+    expect(downloadMsg).toMatch(/No se pudo descargar Qwen3 0\.6B.*Tu mensaje se conservó.*Reintentar/i)
+    // Calling formatLlmError a second time (e.g. in ChatWorkspace after loadEngine wraps it) must preserve the download message.
+    expect(formatLlmError(new Error(downloadMsg, { cause: new TypeError('Failed to fetch') }), 'Qwen3 0.6B')).toBe(downloadMsg)
+    expect(formatLlmError(new Error('net::ERR_BLOCKED_BY_CLIENT'), 'Gemma 4 E2B')).toMatch(/No se pudo descargar Gemma 4 E2B.*Reintentar/i)
+    expect(formatLlmError(new Error('Token id -1 is out of range. Vocab size is 262144'), 'Gemma 4 E2B')).toMatch(/error interno de generación.*Reintentar.*Nueva conversación/i)
+    expect(formatLlmError(new Error('Unexpected error'), 'Qwen3 0.6B')).toMatch(/No se pudo completar.*Tu mensaje se conservó.*Reintentar/i)
   })
 
   it('formats model download progress with and without total bytes', () => {
     expect(formatProgressText({ label: 'Whisper Tiny', loaded: 20_500_000, total: 41_000_000 })).toBe('Descargando Whisper Tiny · 21 / 41 MB (50%)')
     expect(formatProgressText({ label: 'Silero VAD', loaded: 1_500_000, total: 0 })).toBe('Descargando Silero VAD · 1.5 MB')
+  })
+
+  it('builds strict target-language translation prompts without adding details', () => {
+    const sys = buildTranslationSystem('You are a professional translator.', 'portugués')
+    expect(sys).toContain('Portuguese (português)')
+    expect(sys).toMatch(/never mix languages/i)
+    expect(sys).toMatch(/AM\/PM/i)
+    const prompt = buildTranslationPrompt('Hola Ana, sale mañana.', 'portugués')
+    expect(prompt).toContain('Portuguese (português)')
+    expect(prompt).toContain('Hola Ana, sale mañana.')
+  })
+
+  it('formats microphone errors in Spanish and explains the upload fallback', () => {
+    expect(formatMicError(new Error('Requested device not found'))).toMatch(/No se encontró ningún micrófono.*subir un archivo de audio o video/i)
+    expect(formatMicError(new Error('Permission denied'))).toMatch(/no tiene permiso.*sube un archivo de audio o video/i)
+    expect(formatMicError(new Error('TrackStartError: in use'))).toMatch(/ocupado.*sube un archivo de audio o video/i)
+  })
+})
+
+describe('LLM engine lifecycle', () => {
+  it('waits for in-flight conversation close before closing previous engine and creating the next one', async () => {
+    const events: string[] = []
+    let finishConvClose!: () => void
+    const convClosed = new Promise<void>((resolve) => {
+      finishConvClose = () => {
+        events.push('conv:qwen:closed')
+        resolve()
+      }
+    })
+    const manager = createEngineManager(
+      async (name: string) => {
+        events.push(`engine:${name}:created`)
+        return {
+          name,
+          async close() {
+            events.push(`engine:${name}:closed`)
+          },
+        }
+      },
+      async () => {
+        events.push('after-close')
+      },
+    )
+
+    const qwenConv = await manager.openConversation('qwen', ['qwen'], async (engine) => {
+      events.push(`conv:${engine.name}:created`)
+      return {
+        value: engine.name,
+        close: async () => {
+          events.push('conv:qwen:closing')
+          await convClosed
+        },
+      }
+    })
+
+    // Fire-and-forget close followed immediately by switching from Qwen3 to Gemma.
+    void qwenConv.close()
+    const gemmaConvPromise = manager.openConversation('gemma', ['gemma'], async (engine) => {
+      events.push(`conv:${engine.name}:created`)
+      return { value: engine.name, close: async () => { events.push('conv:gemma:closed') } }
+    })
+
+    await Promise.resolve()
+    // Engine must NOT close while its conversation is still closing.
+    expect(events).toEqual(['engine:qwen:created', 'conv:qwen:created', 'conv:qwen:closing'])
+
+    finishConvClose()
+    const gemmaConv = await gemmaConvPromise
+    expect(gemmaConv.value).toBe('gemma')
+    expect(events).toEqual([
+      'engine:qwen:created',
+      'conv:qwen:created',
+      'conv:qwen:closing',
+      'conv:qwen:closed',
+      'engine:qwen:closed',
+      'after-close',
+      'engine:gemma:created',
+      'conv:gemma:created',
+    ])
+  })
+
+  it('closes unclosed conversations before closing the engine on release or model switch', async () => {
+    const events: string[] = []
+    const manager = createEngineManager(
+      async (name: string) => ({
+        name,
+        async close() {
+          events.push(`engine:${name}:closed`)
+        },
+      }),
+      async () => {},
+    )
+
+    await manager.openConversation('qwen', ['qwen'], async () => ({
+      value: 'qwen-conv',
+      close: async () => {
+        events.push('conv:qwen:closed')
+      },
+    }))
+
+    await manager.release()
+    expect(events).toEqual(['conv:qwen:closed', 'engine:qwen:closed'])
+  })
+
+  it('serializes release behind an in-flight conversation creation', async () => {
+    const events: string[] = []
+    let finishCreate!: () => void
+    const createReady = new Promise<void>((resolve) => { finishCreate = resolve })
+    const manager = createEngineManager(
+      async (name: string) => ({
+        name,
+        async close() {
+          events.push(`engine:${name}:closed`)
+        },
+      }),
+      async () => {},
+    )
+
+    const opening = manager.openConversation('qwen', ['qwen'], async () => {
+      events.push('conv:qwen:creating')
+      await createReady
+      events.push('conv:qwen:created')
+      return {
+        value: 'qwen-conv',
+        close: async () => {
+          events.push('conv:qwen:closed')
+        },
+      }
+    })
+    const releasing = manager.release()
+
+    await Promise.resolve()
+    finishCreate()
+    await Promise.all([opening, releasing])
+    expect(events).toEqual(['conv:qwen:creating', 'conv:qwen:created', 'conv:qwen:closed', 'engine:qwen:closed'])
+  })
+
+  it('formats WebGPU device loss into an actionable Spanish message', () => {
+    expect(formatLlmError(new Error('WebGPU device was lost (reason: unknown)'), 'Gemma 4 E2B')).toMatch(/perdió el dispositivo WebGPU.*Gemma 4 E2B/i)
+  })
+
+  it('preserves native model sampler metadata for Gemma compatibility', () => {
+    const config = buildConversationConfig('System prompt')
+    expect(config).toEqual({
+      systemMessage: 'System prompt',
+      thinkingConfig: { enableThinking: false, thinkingTokenBudget: 0 },
+      sessionConfig: { maxOutputTokens: 1024 },
+    })
+    expect('samplerConfig' in config).toBe(false)
+  })
+})
+
+describe('FormattedText parser', () => {
+  it('parses bold, italic, and inline code without leaving literal asterisks', () => {
+    expect(parseInline('Revisa **cláusula 4**, *urgente* y `art. 12`.')).toEqual([
+      { kind: 'text', text: 'Revisa ' },
+      { kind: 'bold', text: 'cláusula 4' },
+      { kind: 'text', text: ', ' },
+      { kind: 'italic', text: 'urgente' },
+      { kind: 'text', text: ' y ' },
+      { kind: 'code', text: 'art. 12' },
+      { kind: 'text', text: '.' },
+    ])
+  })
+
+  it('parses headings, lists, and tables while keeping HTML and remote image syntax as plain text', () => {
+    const sample = [
+      '## Resumen',
+      '- **Punto 1**: verificar plazo',
+      '- <script>alert(1)</script> y ![foto](https://example.com/a.png)',
+      '',
+      '| Item | Estado |',
+      '| --- | --- |',
+      '| Entrega | **OK** |',
+    ].join('\n')
+    const blocks = parseBlocks(sample)
+    expect(blocks).toEqual([
+      { kind: 'heading', level: 2, text: 'Resumen' },
+      {
+        kind: 'ul',
+        items: [
+          '**Punto 1**: verificar plazo',
+          '<script>alert(1)</script> y ![foto](https://example.com/a.png)',
+        ],
+      },
+      {
+        kind: 'table',
+        headers: ['Item', 'Estado'],
+        rows: [['Entrega', '**OK**']],
+      },
+    ])
+    expect(parseInline('<script>alert(1)</script> ![foto](https://example.com/a.png)')).toEqual([
+      { kind: 'text', text: '<script>alert(1)</script> ![foto](https://example.com/a.png)' },
+    ])
+  })
+
+  it('renders theme-agnostic currentColor classes with no hardcoded dark/light colors and no raw HTML execution', () => {
+    const html = renderToStaticMarkup(
+      createElement(FormattedText, {
+        text: [
+          '### Tarjeta 1',
+          'Según el plan local, el límite de entrega es **10:00** y la salida es **08:40**.',
+          '- **Pregunta:** ¿Qué ocurre con `H2O`?',
+          '- <script>alert(1)</script> ![x](https://evil.example/a.png)',
+          '',
+          '| Concepto | Valor |',
+          '| --- | --- |',
+          '| Límite | **10:00** |',
+        ].join('\n'),
+      }),
+    )
+    expect(html).toContain('<strong')
+    expect(html).toContain('10:00')
+    expect(html).toContain('<table')
+    expect(html).not.toMatch(/\b(?:text|bg|border|divide)-(?:slate|neutral|gray|zinc|stone|white|black|cyan)-/)
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('<img')
   })
 })

@@ -1,7 +1,7 @@
-import { AudioLines, Download, FileAudio, Mic, Sparkles, Square, Users } from 'lucide-react'
+import { AudioLines, Download, FileAudio, Mic, Play, RotateCcw, Sparkles, Square, Users } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { decodeAudio, loadSoundClassifier, loadTranscriber, type SoundEvent, type Utterance, type WhisperLanguage, type WhisperSize } from '../engines/audio'
-import type { Sample } from '../tools/catalog'
+import type { AudioExample, Sample } from '../tools/catalog'
 import { Button, Card, CopyButton, download, errorText, Field, fileLabelFocus, formatProgressText, inputClass, Stat, useDownloadProgress } from './common'
 import { sampleUrl } from './samples'
 
@@ -15,18 +15,45 @@ function formatEventLabels(labels: SoundEvent['labels']) {
   return list.map((l) => `${l.label} ${(l.score * 100).toFixed(0)}%`).join(' · ')
 }
 
-export function AudioWorkspace({ task, diarize = false, sample }: { task: 'transcribe' | 'sounds'; diarize?: boolean; sample?: Sample }) {
-  const [clip, setClip] = useState<{ url: string; name: string; objectUrl?: boolean } | null>(null)
+export function formatMicError(error: unknown): string {
+  const name = error instanceof DOMException ? error.name : error instanceof Error ? error.name : ''
+  const raw = error instanceof Error ? error.message : String(error)
+  const text = `${name} ${raw}`
+  if (/NotFoundError|DevicesNotFoundError|requested device not found|no device/i.test(text)) {
+    return 'No se encontró ningún micrófono disponible en este equipo. Puedes subir un archivo de audio o video en su lugar.'
+  }
+  if (/NotAllowedError|PermissionDeniedError|permission denied|permission dismissed/i.test(text)) {
+    return 'El navegador no tiene permiso para usar el micrófono. Concede el permiso en la barra de direcciones o sube un archivo de audio o video.'
+  }
+  if (/NotReadableError|TrackStartError|could not start|in use/i.test(text)) {
+    return 'No se pudo iniciar el micrófono porque está ocupado por otra aplicación. Ciérrala o sube un archivo de audio o video.'
+  }
+  if (/SecurityError|mediaDevices|secure context/i.test(text)) {
+    return 'Este navegador no permite grabar con micrófono en este contexto. Sube un archivo de audio o video en su lugar.'
+  }
+  return 'No se pudo abrir el micrófono. Revisa el dispositivo y los permisos, o sube un archivo de audio o video en su lugar.'
+}
+
+export function AudioWorkspace({ task, diarize = false, sample, examples }: { task: 'transcribe' | 'sounds'; diarize?: boolean; sample?: Sample; examples?: AudioExample[] }) {
+  const list: AudioExample[] = examples?.length
+    ? examples
+    : sample
+      ? [{ sample, label: 'Audio de ejemplo', description: 'Audio incluido para probar la herramienta.' }]
+      : []
+  const [clip, setClip] = useState<{ url: string; name: string; description?: string; objectUrl?: boolean } | null>(null)
   const [language, setLanguage] = useState<WhisperLanguage>('auto')
   const [size, setSize] = useState<WhisperSize>('whisperTiny')
   const [speakers, setSpeakers] = useState(0)
   const [names, setNames] = useState<Record<number, string>>({})
+  const [edits, setEdits] = useState<Record<number, string>>({})
   const [utterances, setUtterances] = useState<Utterance[] | null>(null)
+  const [complete, setComplete] = useState(false)
   const [events, setEvents] = useState<SoundEvent[] | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const recorder = useRef<MediaRecorder | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const stopAtRef = useRef<number | null>(null)
   const clipUrlRef = useRef<string | null>(null)
   const runId = useRef(0)
   const [recording, setRecording] = useState(false)
@@ -38,21 +65,34 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
     if (clipUrlRef.current) URL.revokeObjectURL(clipUrlRef.current)
   }, [])
 
-  function useClip(url: string, name: string, objectUrl = false) {
+  function useClip(url: string, name: string, objectUrl = false, description?: string) {
     runId.current++
+    stopAtRef.current = null
     if (clipUrlRef.current) URL.revokeObjectURL(clipUrlRef.current)
     clipUrlRef.current = objectUrl ? url : null
-    setClip({ url, name, objectUrl })
+    setClip({ url, name, description, objectUrl })
     setUtterances(null)
+    setComplete(false)
+    setEdits({})
     setEvents(null)
     setNames({})
     setStatus('')
     setError('')
   }
 
-  function seekTo(seconds: number) {
+  function loadExample(example: AudioExample) {
+    void sampleUrl(example.sample)
+      .then((url) => {
+        if (example.language) setLanguage(example.language)
+        useClip(url, example.label, false, example.description)
+      })
+      .catch((e) => setError(errorText(e)))
+  }
+
+  function seekTo(seconds: number, endSeconds?: number) {
     const el = audioRef.current
     if (!el) return
+    stopAtRef.current = endSeconds !== undefined && endSeconds > seconds ? endSeconds : null
     el.currentTime = Math.max(0, seconds)
     void el.play().catch(() => {})
   }
@@ -64,6 +104,10 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
     }
     setError('')
     try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError(formatMicError(new Error('mediaDevices unavailable')))
+        return
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const chunks: Blob[] = []
       const media = new MediaRecorder(stream)
@@ -84,7 +128,7 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
       recorder.current = media
       setRecording(true)
     } catch (e) {
-      setError(`No se pudo abrir el micrófono: ${errorText(e)}`)
+      setError(formatMicError(e))
     }
   }
 
@@ -93,6 +137,10 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
     const id = ++runId.current
     const active = () => runId.current === id
     setError('')
+    setUtterances(null)
+    setComplete(false)
+    setEdits({})
+    setEvents(null)
     setStatus('Cargando modelos (la primera vez se descargan)…')
     try {
       const response = await fetch(clip.url)
@@ -121,7 +169,10 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
             if (active()) setStatus(stage)
           },
         )
-        if (active()) setUtterances(final)
+        if (active()) {
+          setUtterances(final)
+          setComplete(true)
+        }
       }
     } catch (e) {
       console.error(e)
@@ -132,20 +183,34 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
   }
 
   const speakerName = (i: number) => names[i] || `Persona ${i + 1}`
+  const turnText = (u: Utterance, idx: number) => edits[idx] ?? u.text
+  const isTurnEdited = (u: Utterance, idx: number) => idx in edits && edits[idx] !== u.text
+  const editedCount = (utterances ?? []).filter((u, idx) => isTurnEdited(u, idx)).length
   const found = [...new Set(utterances?.map((u) => u.speaker))].sort((a, b) => a - b)
-  const transcript = (utterances ?? []).map((u) => `[${clock(u.start)}] ${diarize ? `${speakerName(u.speaker)}: ` : ''}${u.text}`).join('\n')
+  const transcript = (utterances ?? []).map((u, idx) => `[${clock(u.start)}] ${diarize ? `${speakerName(u.speaker)}: ` : ''}${turnText(u, idx)}`).join('\n')
   const soundsText = (events ?? []).map((e) => `[${clockPrecise(e.time)}] ${formatEventLabels(e.labels)}`).join('\n')
   const topSounds = [...(events ?? []).reduce((m, e) => m.set(e.labels[0].label, (m.get(e.labels[0].label) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1])
+  const canExportTranscript = complete && !status && (utterances?.length ?? 0) > 0
+  const transcriptTitle = !utterances ? 'Transcripción'
+    : complete ? 'Transcripción'
+    : status ? 'Transcripción parcial (en progreso)'
+    : 'Transcripción parcial (incompleta)'
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          {sample && (
-            <Button disabled={!!status || recording} onClick={() => void sampleUrl(sample).then((url) => useClip(url, 'Conversación de ejemplo (inglés)')).catch((e) => setError(errorText(e)))}>
-              <Sparkles size={16} /> Ejemplo
+          {list.map((ex) => (
+            <Button
+              key={`${ex.sample}-${ex.label}`}
+              variant={clip?.name === ex.label ? 'active' : 'ghost'}
+              disabled={!!status || recording}
+              title={ex.description}
+              onClick={() => loadExample(ex)}
+            >
+              <Sparkles size={16} /> {list.length === 1 ? `Ejemplo: ${ex.label}` : ex.label}
             </Button>
-          )}
+          ))}
           <label className={`${fileLabelFocus} inline-flex items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 ${status || recording ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:bg-slate-700'}`}>
             <FileAudio size={16} /> Subir audio o video
             <input
@@ -170,9 +235,24 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
 
         <Card title={clip?.name ?? 'Audio'}>
           {clip ? (
-            <audio ref={audioRef} controls src={clip.url} className="w-full" />
+            <>
+              {clip.description && <p className="mb-2 text-xs text-slate-400">{clip.description}</p>}
+              <audio
+                ref={audioRef}
+                controls
+                src={clip.url}
+                className="w-full"
+                onTimeUpdate={(e) => {
+                  const end = stopAtRef.current
+                  if (end !== null && e.currentTarget.currentTime >= end) {
+                    stopAtRef.current = null
+                    e.currentTarget.pause()
+                  }
+                }}
+              />
+            </>
           ) : (
-            <p className="text-sm text-slate-400">{sample ? 'Sube un archivo, graba con el micrófono o usa el ejemplo.' : 'Sube un archivo o graba con el micrófono.'}</p>
+            <p className="text-sm text-slate-400">{list.length ? 'Elige un ejemplo de arriba, sube un archivo o graba con el micrófono.' : 'Sube un archivo o graba con el micrófono.'}</p>
           )}
           {status && (
             <p className="mt-3 text-sm text-cyan-200">
@@ -183,30 +263,96 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
         </Card>
 
         {utterances && (
-          <Card title="Transcripción">
+          <Card title={transcriptTitle}>
+            {!complete && (
+              <p role="status" className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                {status
+                  ? 'Transcripción en curso: espera a que termine para editar, copiar o descargar el acta completa.'
+                  : 'Transcripción incompleta: no se completaron todos los fragmentos. Vuelve a transcribir antes de exportar.'}
+              </p>
+            )}
             {utterances.length === 0 && !status && <p className="text-sm text-slate-500">No se detectó voz.</p>}
-            <ul className="space-y-2">
-              {utterances.map((u, idx) => (
-                <li key={`${u.start}-${idx}`} className="text-sm text-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => seekTo(u.start)}
-                    title="Saltar a este momento del audio"
-                    className="mr-2 cursor-pointer text-xs tabular-nums text-slate-500 hover:text-cyan-300"
-                  >
-                    {clock(u.start)}
-                  </button>
-                  {diarize && <span className={`mr-2 font-semibold ${COLORS[u.speaker % COLORS.length]}`}>{speakerName(u.speaker)}:</span>}
-                  {u.text}
-                </li>
-              ))}
+            {complete && utterances.length > 0 && (
+              <p className="mb-3 text-xs text-slate-400">
+                Reproduce cada turno y corrige el texto antes de copiar o descargar; la transcripción original del modelo se conserva para restaurarla.
+              </p>
+            )}
+            <ul className="space-y-3">
+              {utterances.map((u, idx) => {
+                const edited = isTurnEdited(u, idx)
+                const value = turnText(u, idx)
+                return (
+                  <li key={`${u.start}-${idx}`} className="rounded-xl border border-slate-800/90 bg-slate-950/50 p-2.5 text-sm text-slate-200">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => seekTo(u.start, u.end)}
+                        title={`Escuchar turno (${clock(u.start)} – ${clock(u.end)})`}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-slate-800/80 px-2 py-0.5 text-xs tabular-nums text-slate-300 hover:bg-slate-700 hover:text-cyan-300"
+                      >
+                        <Play size={11} /> {clock(u.start)}
+                      </button>
+                      {diarize && <span className={`font-semibold ${COLORS[u.speaker % COLORS.length]}`}>{speakerName(u.speaker)}</span>}
+                      {edited && (
+                        <>
+                          <span className="rounded bg-cyan-400/15 px-1.5 py-0.5 text-[11px] font-medium text-cyan-300">Editado</span>
+                          <button
+                            type="button"
+                            className="ml-auto inline-flex cursor-pointer items-center gap-1 text-xs text-slate-400 hover:text-cyan-300"
+                            onClick={() =>
+                              setEdits((prev) => {
+                                const next = { ...prev }
+                                delete next[idx]
+                                return next
+                              })
+                            }
+                          >
+                            <RotateCcw size={12} /> Restaurar original
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {complete ? (
+                      <textarea
+                        aria-label={`Texto del turno ${idx + 1}`}
+                        rows={Math.max(2, Math.ceil(value.length / 78))}
+                        className={`${inputClass} w-full resize-y leading-relaxed`}
+                        value={value}
+                        onChange={(e) => {
+                          const nextVal = e.target.value
+                          setEdits((prev) => {
+                            if (nextVal === u.text) {
+                              const next = { ...prev }
+                              delete next[idx]
+                              return next
+                            }
+                            return { ...prev, [idx]: nextVal }
+                          })
+                        }}
+                      />
+                    ) : (
+                      <p className="leading-relaxed text-slate-300">{u.text}</p>
+                    )}
+                    {edited && (
+                      <p className="mt-1.5 text-xs text-slate-500">
+                        Original: {u.text}
+                      </p>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
             {utterances.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <CopyButton text={transcript} />
-                <Button onClick={() => download('transcripcion.txt', transcript)}>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <CopyButton text={transcript} disabled={!canExportTranscript} />
+                <Button disabled={!canExportTranscript} onClick={() => download('transcripcion.txt', transcript)}>
                   <Download size={14} /> Descargar
                 </Button>
+                {complete && editedCount > 0 && (
+                  <Button className="ml-auto text-xs" onClick={() => setEdits({})}>
+                    <RotateCcw size={13} /> Restaurar todo ({editedCount})
+                  </Button>
+                )}
               </div>
             )}
           </Card>

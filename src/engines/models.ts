@@ -88,20 +88,20 @@ export const LLMS: LlmOption[] = [
     label: 'Qwen3 0.6B',
     url: resolve(`${LC}/Qwen3-0.6B`, 'Qwen3-0.6B.litertlm'),
     mb: 614,
-    note: 'Equilibrado y multilingüe (recomendado)',
+    note: 'Rápido y ligero (0.6B): útil para consultas simples; puede fallar en traducciones o reglas estrictas.',
   },
   {
     id: 'gemma4',
     label: 'Gemma 4 E2B',
     url: resolve(`${LC}/gemma-4-E2B-it-litert-lm`, 'gemma-4-E2B-it-web.litertlm'),
     mb: 2008,
-    note: 'La mejor calidad; requiere GPU y buena memoria',
+    note: 'Mejor seguimiento de instrucciones y traducción (2B); requiere GPU y buena memoria.',
   },
   {
     id: 'smollm',
     label: 'SmolLM2 135M',
     url: resolve(`${LC}/SmolLM2-135M-Instruct`, 'SmolLM2_135M_Instruct.litertlm'),
     mb: 143,
-    note: 'Muy ligero; solo para probar, respuestas limitadas',
+    note: 'Muy ligero (135M): solo para pruebas rápidas; seguimiento limitado en español y traducción.',
   },
 ]
