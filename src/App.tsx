@@ -8,7 +8,7 @@ import { ChatWorkspace } from './ui/ChatWorkspace'
 import { Mark } from './ui/Brand'
 import { Button, inputClass, ProgressBar } from './ui/common'
 import { ModelCacheManager } from './ui/ModelCacheManager'
-import { sampleUrl } from './ui/samples'
+import { PHOTO_SAMPLES, sampleUrl } from './ui/samples'
 import { VisionWorkspace } from './ui/VisionWorkspace'
 
 const useHash = () =>
@@ -142,8 +142,10 @@ function ToolRow({ tool, onOpen }: { tool: Tool; onOpen: (event: MouseEvent<HTML
 function Featured({ tool, hint, onOpen }: { tool: Extract<Tool, { kind: 'vision' }>; hint: string; onOpen: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   const [url, setUrl] = useState('')
   useEffect(() => {
-    void sampleUrl(tool.sample).then(setUrl)
-  }, [tool.sample])
+    const { sample } = tool
+    if (typeof sample === 'string') void sampleUrl(sample).then(setUrl)
+    else setUrl(PHOTO_SAMPLES[sample[0]].url())
+  }, [tool])
   const media = 'h-24 w-full object-cover sm:h-32'
   return (
     <a href={`#/t/${tool.id}`} onClick={onOpen} className="group min-w-0 bg-screen text-panel">

@@ -34,8 +34,8 @@ describe('catalog', () => {
     expect(searchTools('civil micrófono')).toEqual([])
   })
 
-  it('uses the food photo for portion counting', () => {
-    expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: 'comida' })
+  it('starts portion counting with distinct cookies and keeps the food photo as a challenge', () => {
+    expect(TOOLS.find((tool) => tool.id === 'conteo-ingredientes')).toMatchObject({ kind: 'vision', sample: ['galletas', 'comida'] })
   })
 
   it('provides a bundled sample for every audio tool', () => {
@@ -154,6 +154,23 @@ describe('counting', () => {
     const template = new Float32Array(12 * 10)
     for (let y = 0; y < 10; y++) for (let x = 0; x < 12; x++) template[y * 12 + x] = data[(y + 3) * 60 + x + 1]
     expect(matchTemplate({ data, width: 60, height: 20 }, { data: template, width: 12, height: 10 }, 0.9)).toHaveLength(3)
+  })
+
+  it('finds identical 18×18 exemplars on both odd and even coordinates', () => {
+    const width = 64
+    const height = 32
+    const size = 18
+    let state = 31
+    const template = Float32Array.from({ length: size * size }, () => {
+      state = (Math.imul(1664525, state) + 1013904223) >>> 0
+      return state >>> 24
+    })
+    const data = new Float32Array(width * height)
+    for (const [x, y] of [[3, 3], [30, 4]]) {
+      for (let row = 0; row < size; row++) data.set(template.subarray(row * size, (row + 1) * size), (y + row) * width + x)
+    }
+    const matches = matchTemplate({ data, width, height }, { data: template, width: size, height: size }, 0.99)
+    expect(matches.map(({ x, y }) => [x, y]).sort((a, b) => a[0] - b[0])).toEqual([[3, 3], [30, 4]])
   })
 
   it('finds connected regions', () => {
