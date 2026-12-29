@@ -67,7 +67,8 @@ export function ChatWorkspace({ system, starters, translator, draftReference }: 
   }, [hasReference, messages.length])
   useEffect(() => {
     const scroller = end.current?.parentElement
-    if (hasReference && scroller) scroller.scrollTop = messages.length ? scroller.scrollHeight : 0
+    if (!messages.length) scroller?.scrollTo({ top: 0 })
+    else if (hasReference && scroller) scroller.scrollTop = scroller.scrollHeight
     else end.current?.scrollIntoView({ block: 'nearest' })
   }, [hasReference, messages])
 
@@ -146,7 +147,7 @@ export function ChatWorkspace({ system, starters, translator, draftReference }: 
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_260px] xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="order-2 space-y-3 lg:order-none lg:col-start-2 lg:row-start-1">
         <Card title="Modelo local">
           <div className="space-y-3">
@@ -223,7 +224,7 @@ export function ChatWorkspace({ system, starters, translator, draftReference }: 
           </div>
         </Card>
       </div>
-      <div ref={conversation} className={`flex ${hasReference ? 'h-[min(100dvh-9rem,48rem)] min-h-[26rem] scroll-mt-30 lg:scroll-mt-20' : 'h-[calc(100dvh-19rem)] min-h-[26rem]'} min-w-0 flex-col border border-ink bg-panel lg:col-start-1 lg:row-start-1`}>
+      <div ref={conversation} className={`flex ${hasReference ? 'h-[min(100dvh-9rem,48rem)] min-h-[26rem] scroll-mt-30 lg:scroll-mt-20 short:h-[calc(100dvh-1rem)] short:min-h-64 short:scroll-mt-2' : 'h-[min(calc(100dvh-19rem),48rem)] min-h-[22rem] short:h-[calc(100dvh-9rem)] short:min-h-56'} min-w-0 flex-col border border-ink bg-panel lg:col-start-1 lg:row-start-1`}>
         {draftReference}
         {translator && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-sm">

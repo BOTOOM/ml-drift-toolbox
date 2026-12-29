@@ -747,7 +747,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_260px] xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-3">
         {photoSamples && (
           <div className="flex gap-2 overflow-x-auto *:shrink-0 sm:flex-wrap sm:items-center" role="group" aria-label="Fotos de ejemplo">

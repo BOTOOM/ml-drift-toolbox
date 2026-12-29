@@ -151,7 +151,7 @@ function Featured({ tool, hint, onOpen }: { tool: Extract<Tool, { kind: 'vision'
     if (typeof sample === 'string') void sampleUrl(sample).then(setUrl)
     else setUrl(PHOTO_SAMPLES[sample[0]].url())
   }, [tool])
-  const media = 'h-24 w-full object-cover sm:h-32'
+  const media = 'h-24 w-full object-cover sm:h-32 short:h-24'
   return (
     <a href={`#/t/${tool.id}`} onClick={onOpen} className="group min-w-0 bg-screen text-panel">
       {tool.sample === 'trafico'
@@ -268,7 +268,7 @@ export function App() {
   }
 
   const home = (
-    <a href="#" onClick={(event) => { event.preventDefault(); setKind('all'); select('all') }} className="flex items-center gap-2.5">
+    <a href="#" onClick={(event) => { event.preventDefault(); setKind('all'); select('all') }} className="flex min-h-11 items-center gap-2.5">
       <Mark />
       <span className="leading-none">
         <span className="block font-semibold tracking-tight">ML Drift</span>
@@ -280,7 +280,7 @@ export function App() {
   const siblings = tool ? TOOLS.filter((t) => t.area === tool.area && t.id !== tool.id) : []
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
+    <div className="mx-auto min-h-screen max-w-[101rem] border-line lg:grid lg:grid-cols-[264px_minmax(0,1fr)] min-[102rem]:border-x">
       <aside className="hidden border-r border-ink p-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:overflow-auto">
         <div className="mb-5">{home}</div>
         <AreaNavigation area={area} counts={counts} select={select} />
@@ -312,7 +312,7 @@ export function App() {
       </dialog>
 
       <main className="min-w-0">
-        <header ref={header} className="sticky top-0 z-20 flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap border-b border-ink bg-paper px-4 py-2 lg:px-8">
+        <header ref={header} className="sticky top-0 short:static z-20 flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap border-b border-ink bg-paper px-4 py-2 lg:px-8">
           <div className="mr-auto sm:mr-1 lg:hidden">{home}</div>
           <button ref={menuTrigger} type="button" className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 text-sm lg:hidden" onClick={showAreas} aria-haspopup="dialog" aria-controls="area-menu" aria-expanded={menuOpen}><Menu size={18} aria-hidden="true" /> Áreas</button>
           <div className="relative min-w-0 flex-1 max-sm:order-last max-sm:basis-full sm:max-w-md">
@@ -332,21 +332,21 @@ export function App() {
           </div>
         </header>
 
-        <div className={`mx-auto max-w-7xl px-4 pb-4 sm:pt-4 lg:px-8 lg:pt-4 lg:pb-8 ${tool ? 'pt-0' : 'pt-2'}`}>
+        <div className={`mx-auto max-w-7xl px-4 pb-4 sm:pt-4 lg:px-8 lg:pt-4 lg:pb-8 ${tool ? 'pt-0 short:pt-0' : 'pt-2 short:pt-2'}`}>
           {tool ? (
             <div ref={toolTop} tabIndex={-1} className="outline-none">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <a href="#" className="inline-flex min-h-11 min-w-11 items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={14} aria-hidden="true" /> <span className="max-sm:sr-only">Volver al catálogo</span></a>
                 {tool.kind !== 'chat' && <TelemetryBar />}
               </div>
-              <div className="mb-3 border-b border-ink pb-2 sm:mb-4 sm:pb-3">
-                <p className="label max-sm:hidden"><span className="text-signal-ink">{areaNumber(tool.area)}</span> {toolArea!.name}</p>
-                <h1 className="text-xl leading-tight font-semibold tracking-tight sm:mt-1 sm:text-3xl">{tool.title}</h1>
-                <p className="mt-1 max-w-2xl text-muted max-sm:hidden">{tool.description}</p>
+              <div className="mb-3 border-b border-ink pb-2 sm:mb-4 sm:pb-3 short:mb-2 short:pb-1">
+                <p className="label max-sm:hidden short:hidden"><span className="text-signal-ink">{areaNumber(tool.area)}</span> {toolArea!.name}</p>
+                <h1 className="text-xl leading-tight font-semibold tracking-tight sm:mt-1 sm:text-3xl short:mt-0 short:text-xl">{tool.title}</h1>
+                <p className="mt-1 max-w-2xl text-muted max-sm:hidden short:hidden">{tool.description}</p>
               </div>
               {tool.kind !== 'chat' && <FallbackNotice />}
               <ToolView key={tool.id} tool={tool} />
-              <p className="mt-4 text-sm text-muted sm:hidden">{tool.description}</p>
+              <p className="mt-4 text-sm text-muted sm:hidden short:block">{tool.description}</p>
               {siblings.length > 0 && (
                 <nav aria-label="Más herramientas de esta área" className="mt-12 border-t border-ink pt-3">
                   <h2 className="label mb-2">Más en {toolArea!.name}</h2>
@@ -382,7 +382,7 @@ export function App() {
               {area === 'all' && !hasQuery && kind === 'all' && (
                 <div className="mb-8">
                   <h2 className="label mb-2">Empieza con un ejemplo</h2>
-                  <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 short:sm:grid-cols-4">
                     {FEATURED.map(({ id, hint }) => {
                       const featured = TOOLS.find((t) => t.id === id)
                       return featured?.kind === 'vision' ? <Featured key={id} tool={featured} hint={hint} onOpen={markTool} /> : null
