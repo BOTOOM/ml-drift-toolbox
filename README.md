@@ -25,7 +25,7 @@ Abre la herramienta y pulsa **Analizar** sobre la muestra. En los chats, elige u
 |---|---|---|
 | Agricultura y ganadería | Plántulas: 12 grupos verdes separados. Germinación: 96 brotes de 120 semillas (80 %). | Recuento de ganado, mapa de floración y plan de riego. |
 | Fotografía | Espacio para titulares: el tercio izquierdo tiene menos silueta. Paleta: descarga los tonos en HEX. | Avisos de exposición, regla de los tercios y lista de tomas. |
-| Logística | Inventario: el SKU 103 suma 36 de las 64 unidades. Peso volumétrico: 60 × 40 × 30 cm ÷ 5000 = 14,4 kg. | Marca una caja para contar las 10, exporta cruces de vehículos pesados o planifica entregas. |
+| Logística | Inventario: el SKU 103 suma 36 de las 64 unidades. Peso volumétrico: 60 × 40 × 30 cm ÷ 5000 = 14,4 kg. | Pulsa «Analizar» para contar las 10 cajas del ejemplo. Puedes cambiar el recuadro; en archivos propios marca una caja. |
 | Educación | Línea de tiempo: cuatro hechos entre 1957 y 1990. Palabras faltantes: descarga la ficha y separa la clave. | Tiempo de lectura, rúbricas y tarjetas de repaso. |
 
 El reconocimiento de texto puede confundir dígitos u omitir filas. Usa una foto frontal y comprueba los datos.

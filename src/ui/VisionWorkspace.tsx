@@ -38,10 +38,20 @@ const defaultMarks = (w: number, h: number): Marks => ({
   exemplar: null,
 })
 
-const sampleSource = async (sample: Sample): Promise<Source> => ({
-  kind: sample === 'trafico' ? 'video' : 'image',
-  url: await sampleUrl(sample),
-})
+const sampleSource = async (sample: Sample): Promise<Source> => {
+  const url = await sampleUrl(sample)
+  if (sample === 'bultos') {
+    const photoSample: PhotoSample = {
+      id: sample,
+      label: 'Cajas en almacén',
+      note: 'Pulsa «Analizar» para contar las 10 cajas o dibuja otro recuadro para cambiar el patrón.',
+      url: () => url,
+      preset: { exemplar: [{ x: 40 / 800, y: 30 / 500 }, { x: 202 / 800, y: 159 / 500 }] },
+    }
+    return { kind: 'image', url, photoSample }
+  }
+  return { kind: sample === 'trafico' ? 'video' : 'image', url }
+}
 
 export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sample }) {
   const [source, setSource] = useState<Source | null>(null)
