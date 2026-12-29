@@ -5,9 +5,8 @@ import { nextFrame } from '../engines/runtime'
 import { isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, polygonArea } from '../lib/analysis'
 import { clampPoint, distance, isSelfIntersecting, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
-import { COCO } from '../lib/labels'
 import type { Sample, VisionTask } from '../tools/catalog'
-import { createSession, depthAt, drawCanvasLabel, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
+import { createSession, depthAt, drawCanvasLabel, drawCountingLine, trafficCsv, type Marks, type Result, type Session, type Settings } from './analyzers'
 import { Button, Card, download, errorText, Field, fileLabelFocus, inputClass, Stat } from './common'
 import { sampleUrl, visionExamples, type VisionExample } from './samples'
 
@@ -543,10 +542,9 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     const runStatus = progress.state === 'complete' ? 'completo' : 'parcial'
     const runScale = validDuration(progress.pixelsPerMeter) ? String(progress.pixelsPerMeter) : ''
     const events = sessionRef.current?.events.slice(0, reportedEventsRef.current) ?? []
-    const rows = events.map((e) => `${e.time.toFixed(2)},${COCO[e.classId]},${e.direction > 0 ? '+1' : '-1'},${e.speedKmh?.toFixed(1) ?? ''},${runScale},${runStatus}`)
     download(
       `conteo-${runStatus}-${runScale ? `${runScale}px-m` : 'sin-escala'}.csv`,
-      ['tiempo_s,clase,sentido,velocidad_kmh,px_per_m,estado', ...rows].join('\n'),
+      trafficCsv(events, runScale, runStatus),
       'text/csv',
     )
   }
@@ -707,6 +705,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
                 <Stat key={s.label} {...s} />
               ))}
             </div>
+            {result.note && <p className="mt-2 text-xs text-slate-400">{result.note}</p>}
             {countLine && progress && (
               <p className="mt-2 text-xs text-slate-400">
                 {validDuration(progress.pixelsPerMeter) ? `Estimación con escala de ${progress.pixelsPerMeter} px/m.` : 'Sin calibrar: solo conteo.'}

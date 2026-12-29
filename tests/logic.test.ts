@@ -8,10 +8,11 @@ import { CLASS } from '../src/lib/labels'
 import { findRegions } from '../src/lib/regions'
 import { clusterSpeakers, isNoiseTag, labelSpeakers, normalize, segmentsFromProbabilities } from '../src/lib/speech'
 import { hasTemplateDetail, matchTemplate } from '../src/lib/template'
-import { countCrossings, speedKmh, Tracker } from '../src/lib/tracker'
+import { countCrossings, speedKmh, Tracker, type CrossEvent } from '../src/lib/tracker'
 import { decodeYolox } from '../src/lib/yolox'
 import { TOOLS, AREAS, searchTools } from '../src/tools/catalog'
 import { formatLlmError } from '../src/engines/llm'
+import { summarizeTraffic, trafficCsv } from '../src/ui/analyzers'
 import { formatProgressText } from '../src/ui/common'
 import { cameraErrorMessage } from '../src/ui/VisionWorkspace'
 
@@ -172,6 +173,52 @@ describe('counting', () => {
     const map = new Float32Array(100)
     for (const i of [11, 12, 21, 22, 77, 78, 87, 88]) map[i] = 1
     expect(findRegions(map, 10, 10, 0.5, 2)).toHaveLength(2)
+  })
+})
+
+describe('traffic reports', () => {
+  const vehicle = { trackId: 1, classId: CLASS.motorcycle, direction: 1, time: 2, speedKmh: 24 }
+  const person = { trackId: 2, classId: CLASS.person, direction: 1, time: 2, speedKmh: 80 }
+  const bicycle = { trackId: 3, classId: CLASS.bicycle, direction: -1, time: 3, speedKmh: null }
+  const values = (events: CrossEvent[], scale: number) =>
+    Object.fromEntries(summarizeTraffic(events, scale).stats.map(({ label, value }) => [label, value]))
+
+  it('reports mixed crossing counts and directions separately without assuming unique people', () => {
+    const events = [vehicle, person, bicycle]
+    expect(values(events, 55)).toEqual({
+      'Vehículos que cruzaron': 2,
+      'Personas detectadas': 1,
+      'Vehículos · sentido A (+1)': 1,
+      'Personas detectadas · sentido A (+1)': 1,
+      'Vehículos · sentido B (−1)': 1,
+      'Personas detectadas · sentido B (−1)': 0,
+      'velocidad media vehicular (km/h)': '24.0',
+      'vehículos con velocidad estimada': 1,
+    })
+    const summary = summarizeTraffic(events, 55)
+    expect(summary.items).toEqual(['Cruces de vehículos · moto: 1', 'Cruces de vehículos · bicicleta: 1', 'Cruces de personas detectadas: 1'])
+    expect(summary.note).toMatch(/ocupantes.*no un conteo de personas únicas/)
+  })
+
+  it('keeps empty groups at zero and excludes a person-only run from vehicle speeds', () => {
+    expect(values([], 0)).toMatchObject({
+      'Vehículos que cruzaron': 0, 'Personas detectadas': 0, 'velocidad media vehicular (km/h)': '—',
+    })
+    expect(values([person], 55)).toMatchObject({
+      'Vehículos que cruzaron': 0, 'Personas detectadas': 1, 'velocidad media vehicular (km/h)': '—', 'vehículos con velocidad estimada': 0,
+    })
+    expect(summarizeTraffic([person], 55).note).toBe('Son cruces detectados, no un conteo de personas únicas.')
+    expect(summarizeTraffic([vehicle], 55).note).toBeUndefined()
+  })
+
+  it('exports each event with its group while retaining direction, scale, and status', () => {
+    expect(trafficCsv([vehicle, person, bicycle], '55', 'parcial').split('\n')).toEqual([
+      'tiempo_s,clase,sentido,velocidad_kmh,px_per_m,estado,grupo',
+      '2.00,moto,+1,24.0,55,parcial,vehiculo',
+      '2.00,persona,+1,80.0,55,parcial,persona_detectada',
+      '3.00,bicicleta,-1,,55,parcial,vehiculo',
+    ])
+    expect(trafficCsv([], '', 'completo')).toBe('tiempo_s,clase,sentido,velocidad_kmh,px_per_m,estado,grupo')
   })
 })
 
