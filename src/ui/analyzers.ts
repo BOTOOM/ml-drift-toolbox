@@ -30,6 +30,7 @@ export interface Result {
   stats: { label: string; value: string | number; alert?: boolean }[]
   items: string[]
   text?: string
+  answerKey?: string
 }
 
 export interface FrameInfo {

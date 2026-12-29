@@ -777,9 +777,16 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             {result.text !== undefined && (
               <>
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-slate-200">{result.text || 'No se encontró texto.'}</pre>
-                <Button className="mt-2" onClick={() => download('texto.txt', result.text!)}>
-                  <Download size={14} /> Descargar texto
-                </Button>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button onClick={() => download(result.answerKey ? 'ejercicio.txt' : 'texto.txt', result.text!)}>
+                    <Download size={14} /> {result.answerKey ? 'Descargar ejercicio' : 'Descargar texto'}
+                  </Button>
+                  {result.answerKey && (
+                    <Button onClick={() => download('clave-docente.txt', result.answerKey!)}>
+                      <Download size={14} /> Descargar clave docente
+                    </Button>
+                  )}
+                </div>
               </>
             )}
           </Card>
