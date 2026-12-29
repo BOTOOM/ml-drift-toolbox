@@ -132,11 +132,11 @@ export function parseBlocks(source: string): TextBlock[] {
 
 function renderInline(text: string): ReactNode[] {
   return parseInline(text).map((token, idx) => {
-    if (token.kind === 'bold') return <strong key={idx} className="font-semibold text-slate-50">{token.text}</strong>
-    if (token.kind === 'italic') return <em key={idx} className="italic text-slate-100">{token.text}</em>
+    if (token.kind === 'bold') return <strong key={idx} className="font-semibold text-current">{token.text}</strong>
+    if (token.kind === 'italic') return <em key={idx} className="italic text-current">{token.text}</em>
     if (token.kind === 'code') {
       return (
-        <code key={idx} className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[12px] text-cyan-200">
+        <code key={idx} className="rounded border border-current/15 bg-current/[0.06] px-1.5 py-0.5 font-mono text-[0.9em] text-current">
           {token.text}
         </code>
       )
@@ -148,56 +148,57 @@ function renderInline(text: string): ReactNode[] {
 /**
  * Renders plain LLM text with readable Markdown typography using React text
  * nodes only — never executes HTML and never loads remote resources.
+ * Uses `currentColor` exclusively so contrast matches both light and dark themes.
  */
 export function FormattedText({ text }: { text: string }) {
   const blocks = parseBlocks(text)
   if (!blocks.length) return null
   return (
-    <div className="space-y-2 leading-relaxed">
+    <div className="min-w-0 space-y-2 break-words leading-relaxed text-current">
       {blocks.map((block, idx) => {
         if (block.kind === 'heading') {
-          const cls = block.level === 1 ? 'text-[15px] font-semibold text-slate-50' : 'text-[14px] font-semibold text-slate-100'
+          const cls = block.level === 1 ? 'text-[15px] font-semibold text-current' : 'text-[14px] font-semibold text-current'
           return <p key={idx} className={cls}>{renderInline(block.text)}</p>
         }
         if (block.kind === 'code') {
           return (
-            <pre key={idx} className="overflow-x-auto rounded-lg border border-slate-700 bg-slate-950/90 px-3 py-2 font-mono text-[12px] text-slate-100">
+            <pre key={idx} className="max-w-full overflow-x-auto rounded-lg border border-current/15 bg-current/[0.05] px-3 py-2 font-mono text-[12px] text-current">
               <code>{block.text}</code>
             </pre>
           )
         }
         if (block.kind === 'ul') {
           return (
-            <ul key={idx} className="list-disc space-y-1 pl-5">
+            <ul key={idx} className="list-disc space-y-1 pl-5 text-current">
               {block.items.map((item, j) => <li key={j}>{renderInline(item)}</li>)}
             </ul>
           )
         }
         if (block.kind === 'ol') {
           return (
-            <ol key={idx} className="list-decimal space-y-1 pl-5">
+            <ol key={idx} className="list-decimal space-y-1 pl-5 text-current">
               {block.items.map((item, j) => <li key={j}>{renderInline(item)}</li>)}
             </ol>
           )
         }
         if (block.kind === 'table') {
           return (
-            <div key={idx} className="overflow-x-auto rounded-lg border border-slate-700 bg-slate-900/70">
-              <table className="w-full border-collapse text-left text-[12px]">
-                <thead className="bg-slate-900 text-slate-300">
+            <div key={idx} className="max-w-full overflow-x-auto rounded-lg border border-current/20 bg-current/[0.02]">
+              <table className="w-full border-collapse text-left text-[12px] text-current">
+                <thead className="bg-current/[0.06] text-current">
                   <tr>
                     {block.headers.map((h, j) => (
-                      <th key={j} className="border-b border-slate-700 px-2.5 py-1.5 font-medium">
+                      <th key={j} className="border-b border-current/20 px-2.5 py-1.5 font-semibold text-current">
                         {renderInline(h)}
                       </th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-current/15">
                   {block.rows.map((row, r) => (
                     <tr key={r}>
                       {block.headers.map((_, c) => (
-                        <td key={c} className="px-2.5 py-1.5 align-top text-slate-200">
+                        <td key={c} className="px-2.5 py-1.5 align-top text-current">
                           {renderInline(row[c] ?? '')}
                         </td>
                       ))}
@@ -209,7 +210,7 @@ export function FormattedText({ text }: { text: string }) {
           )
         }
         return (
-          <p key={idx} className="whitespace-pre-wrap">
+          <p key={idx} className="whitespace-pre-wrap text-current">
             {block.lines.map((line, j) => (
               <span key={j}>
                 {j > 0 && <br />}
