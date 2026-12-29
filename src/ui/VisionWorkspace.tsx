@@ -8,7 +8,7 @@ import { context, makeCanvas } from '../lib/image'
 import { COCO } from '../lib/labels'
 import type { Sample, VisionTask } from '../tools/catalog'
 import { createSession, depthAt, drawCanvasLabel, drawCountingLine, type Marks, type Result, type Session, type Settings } from './analyzers'
-import { Button, Card, download, errorText, Field, fileLabelFocus, inputClass, Stat } from './common'
+import { Button, Card, CopyButton, download, errorText, Field, fileButtonClass, fileLabelFocus, inputClass, ProgressBar, Stat, Steps } from './common'
 import { sampleUrl } from './samples'
 
 type Source = { kind: 'image' | 'video'; url: string } | { kind: 'camera'; stream: MediaStream }
@@ -488,7 +488,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       list.forEach((p) => ctx.fillRect(p.x - 3 * unit, p.y - 3 * unit, 6 * unit, 6 * unit))
     }
     path(reference, '#fbbf24', false)
-    path(points, '#22d3ee', mode === 'area' && points.length > 2)
+    path(points, '#ff5a1f', mode === 'area' && points.length > 2)
   }, [reference, points, mode, task.type, ready, show])
 
   const count = result?.stats[0]?.value
@@ -513,15 +513,19 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     )
   }
 
+  function saveImage() {
+    Object.assign(document.createElement('a'), { href: canvasRef.current!.toDataURL('image/png'), download: 'resultado.png' }).click()
+  }
+
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="space-y-3">
-        {task.type === 'exemplar' && <p className="text-sm text-slate-300">Arrastra un rectángulo alrededor de un solo objeto en la imagen; luego pulsa «Analizar» para contar los similares.</p>}
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0 space-y-3">
+        <Steps steps={guideFor(task)} />
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
-            <Sparkles size={16} /> Ejemplo
+            <Sparkles size={16} /> Usar ejemplo
           </Button>
-          <label className={`${fileLabelFocus} inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 hover:bg-slate-700`}>
+          <label className={`${fileLabelFocus} ${fileButtonClass}`}>
             <ImagePlus size={16} /> Subir foto o video
             <input
               type="file"
@@ -538,7 +542,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             <Camera size={16} /> Cámara en vivo
           </Button>
           {source?.kind === 'camera' && <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>}
-          {task.type !== 'measure' && <div className="ml-auto flex gap-2">
+          {task.type !== 'measure' && <div className="flex w-full gap-2 *:flex-1 sm:ml-auto sm:w-auto sm:*:min-w-40">
             {running ? (
               <Button variant="primary" onClick={stopAnalysis}>
                 {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener análisis
@@ -550,9 +554,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             )}
           </div>}
         </div>
-        {stoppedWhileLoading && <p role="status" className="rounded-xl bg-cyan-400/10 p-3 text-sm text-cyan-100">Análisis detenido. La carga del modelo continúa en segundo plano.</p>}
-        {error && <p role="alert" className="rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
-        <div className="relative flex justify-center overflow-hidden rounded-2xl border border-slate-800 bg-black/60">
+        {stoppedWhileLoading && <p role="status" className="border-l-2 border-ink bg-panel p-3 text-sm">Análisis detenido. La carga del modelo continúa en segundo plano.</p>}
+        {error && <p role="alert" className="border-l-2 border-danger bg-panel p-3 text-sm text-danger">{error}</p>}
+        <div className="bg-screen">
+        <div className="flex items-center justify-between gap-3 border-b border-white/15 px-3 py-1.5 font-mono text-[11px] tracking-wider text-white/60 uppercase">
+          <span>{source?.kind === 'camera' ? 'Cámara en vivo' : source?.kind === 'video' ? 'Video' : 'Imagen'}</span>
+          <span className="tabular-nums">{ready ? `${size.width} × ${size.height}` : 'cargando'}</span>
+        </div>
+        <div className="relative flex min-h-56 items-center justify-center overflow-hidden">
           <video
             ref={videoRef}
             muted
@@ -568,10 +577,11 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             className="relative max-h-[68vh] w-full touch-none object-contain"
             style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: (needsDrag && !(countLine && running)) || task.type === 'measure' || task.type === 'depth' ? 'crosshair' : 'default' }}
           />
-          {status && <div role="status" className="absolute bottom-3 left-3 rounded-lg bg-slate-950/85 px-3 py-1.5 text-xs text-cyan-200">{status}</div>}
+          {status && <div role="status" className="absolute bottom-0 left-0 bg-signal px-3 py-1.5 font-mono text-xs text-ink">{status}</div>}
+        </div>
         </div>
         {source?.kind === 'video' && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-2">
+          <div className="flex flex-wrap items-center gap-3 border border-line bg-panel p-2">
             <Button onClick={togglePlayback} disabled={!canPlay}>
               {playing ? <Pause size={16} /> : <Play size={16} />} {playing ? 'Pausar' : 'Reproducir'}
             </Button>
@@ -584,14 +594,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               value={videoTime}
               onChange={(e) => scrub(Number(e.target.value))}
               disabled={!canPlay}
-              className="min-w-24 flex-1 accent-cyan-400"
+              className="min-w-24 flex-1"
             />
-            <span className="pr-1 text-xs tabular-nums text-slate-300">{formatVideoTime(videoTime)} / {formatVideoTime(videoDuration ?? 0)}</span>
+            <span className="pr-1 font-mono text-xs tabular-nums">{formatVideoTime(videoTime)} / {formatVideoTime(videoDuration ?? 0)}</span>
           </div>
         )}
         {videoProgress && (
-          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs text-cyan-200">
-            <progress aria-label="Progreso del análisis" value={percent} max={100} className="block h-2 w-full accent-cyan-400" />
+          <div className="space-y-2 border border-line bg-panel p-3 font-mono text-xs">
+            <ProgressBar label="Progreso del análisis" percent={percent} />
             <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
               <span aria-live={videoProgress.state === 'running' ? 'off' : 'polite'}>
                 {videoProgress.state === 'complete' ? 'Completado' :
@@ -605,6 +615,28 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       </div>
 
       <div className="space-y-3">
+        {!result && task.type !== 'measure' && (
+          <Card title="Resultados">
+            <p className="text-sm text-muted">{running ? 'Analizando…' : 'Aquí aparecerán las cifras cuando pulses «Analizar».'}</p>
+          </Card>
+        )}
+        {result && result.stats.length > 0 && (
+          <Card title="Resultados">
+            <div className="grid grid-cols-2 gap-2">
+              {result.stats.map((s) => (
+                <Stat key={s.label} {...s} />
+              ))}
+            </div>
+            {countLine && progress && (
+              <p className="mt-2 text-xs text-muted">
+                {!validDuration(progress.pixelsPerMeter) ? 'Sin estimación de velocidad: falta una escala válida.' :
+                  progress.userScale ? `Estimación con escala configurada: ${progress.pixelsPerMeter} px/m.` :
+                  `Estimación sin calibrar: escala de referencia de ${progress.pixelsPerMeter} px/m.`}
+              </p>
+            )}
+          </Card>
+        )}
+
         {task.type === 'prompt' && (
           <Card title="¿Qué quieres encontrar?">
             <div className="mb-3 flex flex-wrap gap-2">
@@ -615,9 +647,9 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               ))}
             </div>
             <input aria-label="Descripción del objeto en inglés" className={`${inputClass} w-full`} value={settings.prompt} onChange={(e) => changePrompt(e.target.value)} placeholder="Descripción en inglés, p. ej. a red cup" aria-invalid={invalidPrompt} />
-            {invalidPrompt && <p role="alert" className="mt-2 text-xs text-rose-200">{PROMPT_REQUIRED}</p>}
-            <p className="mt-2 text-xs text-slate-500">El modelo (CLIPSeg) entiende descripciones en inglés.</p>
-            {task.ppe && <p className="mt-2 text-xs text-slate-400">Las regiones son coincidencias visuales orientativas; no cuentan equipos ni certifican el cumplimiento de seguridad.</p>}
+            {invalidPrompt && <p role="alert" className="mt-2 text-xs text-danger">{PROMPT_REQUIRED}</p>}
+            <p className="mt-2 text-xs text-muted">El modelo (CLIPSeg) entiende descripciones en inglés.</p>
+            {task.ppe && <p className="mt-2 text-xs text-muted">Las regiones son coincidencias visuales orientativas; no cuentan equipos ni certifican el cumplimiento de seguridad.</p>}
           </Card>
         )}
 
@@ -634,32 +666,15 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               <Field label="Largo real de la referencia (m)">
                 <input type="number" step="0.01" min="0.001" className={`${inputClass} w-24`} value={numberValue(referenceMeters)} onChange={(e) => setReferenceMeters(e.target.valueAsNumber)} aria-invalid={invalidLength} />
               </Field>
-              {invalidLength && <p role="alert" className="text-xs text-rose-200">El largo de referencia debe ser mayor que cero.</p>}
-              {invalidReference && <p role="alert" className="text-xs text-rose-200">Marca dos puntos distintos para calibrar la referencia.</p>}
-              {invalidPolygon && <p role="alert" className="text-xs text-rose-200">Traza el contorno en orden, sin cruzar los lados.</p>}
-              <p className="text-xs text-slate-500">Marca 2 puntos sobre algo de tamaño conocido (un ladrillo mide ~0,24 m) y luego mide en el mismo plano.</p>
+              {invalidLength && <p role="alert" className="text-xs text-danger">El largo de referencia debe ser mayor que cero.</p>}
+              {invalidReference && <p role="alert" className="text-xs text-danger">Marca dos puntos distintos para calibrar la referencia.</p>}
+              {invalidPolygon && <p role="alert" className="text-xs text-danger">Traza el contorno en orden, sin cruzar los lados.</p>}
+              <p className="text-xs text-muted">Marca 2 puntos sobre algo de tamaño conocido (un ladrillo mide ~0,24 m) y luego mide en el mismo plano.</p>
               <div className="grid grid-cols-2 gap-2">
                 <Stat label="distancia" value={scale && mode === 'distance' && points.length === 2 ? `${(distance(points[0], points[1]) / scale).toFixed(2)} m` : '—'} />
                 <Stat label="área" value={scale && mode === 'area' && points.length > 2 && !invalidPolygon ? `${(polygonArea(points) / scale ** 2).toFixed(2)} m²` : '—'} />
               </div>
             </div>
-          </Card>
-        )}
-
-        {result && result.stats.length > 0 && (
-          <Card title="Resultados">
-            <div className="grid grid-cols-2 gap-2">
-              {result.stats.map((s) => (
-                <Stat key={s.label} {...s} />
-              ))}
-            </div>
-            {countLine && progress && (
-              <p className="mt-2 text-xs text-slate-400">
-                {!validDuration(progress.pixelsPerMeter) ? 'Sin estimación de velocidad: falta una escala válida.' :
-                  progress.userScale ? `Estimación con escala configurada: ${progress.pixelsPerMeter} px/m.` :
-                  `Estimación sin calibrar: escala de referencia de ${progress.pixelsPerMeter} px/m.`}
-              </p>
-            )}
           </Card>
         )}
 
@@ -669,13 +684,13 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               <Field label="Precio por unidad">
                 <input type="number" min="0" step="any" className={`${inputClass} w-28`} value={numberValue(unitPrice)} onChange={(e) => setUnitPrice(e.target.valueAsNumber)} aria-invalid={invalidPrice} />
               </Field>
-              {invalidPrice && <p role="alert" className="text-xs text-rose-200">El precio por unidad debe ser cero o mayor.</p>}
+              {invalidPrice && <p role="alert" className="text-xs text-danger">El precio por unidad debe ser cero o mayor.</p>}
               {task.unit === 'ladrillos' && (
                 <Field label="Unidades por m²">
                   <input type="number" min="0" step="any" className={`${inputClass} w-28`} value={numberValue(perSquareMeter)} onChange={(e) => setPerSquareMeter(e.target.valueAsNumber)} aria-invalid={invalidPerSquareMeter} />
                 </Field>
               )}
-              {task.unit === 'ladrillos' && invalidPerSquareMeter && <p role="alert" className="text-xs text-rose-200">Las unidades por m² deben ser mayores que cero.</p>}
+              {task.unit === 'ladrillos' && invalidPerSquareMeter && <p role="alert" className="text-xs text-danger">Las unidades por m² deben ser mayores que cero.</p>}
               {typeof count === 'number' && (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <Stat label="costo estimado" value={invalidPrice ? '—' : (count * unitPrice || 0).toLocaleString('es')} />
@@ -684,6 +699,29 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
               )}
             </div>
           </Card>
+        )}
+
+        {result && (result.items.length > 0 || result.text !== undefined) && (
+          <Card title="Detalle">
+            <ul className="max-h-80 divide-y divide-line overflow-auto font-mono text-xs">
+              {result.items.map((item, i) => <li key={i} className="py-1.5">{item}</li>)}
+            </ul>
+            {result.items.length > 0 && <CopyButton className="mt-2 mr-2" text={result.items.join('\n')} />}
+            {result.text !== undefined && (
+              <>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap border border-line bg-panel p-3 font-mono text-xs">{result.text || 'No se encontró texto.'}</pre>
+                <Button className="mt-2" onClick={() => download('texto.txt', result.text!)}>
+                  <Download size={14} /> Descargar texto
+                </Button>
+              </>
+            )}
+          </Card>
+        )}
+
+        {result && (
+          <Button className="w-full" onClick={saveImage}>
+            <Download size={14} /> Guardar imagen con marcas
+          </Button>
         )}
 
         {(hasThreshold || hasBackgroundColor || hasFrameRate) && (
@@ -699,7 +737,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                   <Field label="Aforo máximo">
                     <input type="number" min="1" className={`${inputClass} w-24`} value={numberValue(settings.capacity)} onChange={(e) => changeCapacity(e.target.valueAsNumber)} aria-invalid={invalidCapacity} />
                   </Field>
-                  {invalidCapacity && <p role="alert" className="text-xs text-rose-200">{capacityError}</p>}
+                  {invalidCapacity && <p role="alert" className="text-xs text-danger">{capacityError}</p>}
                 </>
               )}
               {countLine && (
@@ -718,14 +756,14 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                       }}
                     />
                   </Field>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-muted">
                     {userScale ? 'Escala ingresada por el usuario.' : 'Escala de referencia sin calibrar.'}{' '}
                     La velocidad es aproximada: usa una cámara fija y calibra la escala sobre el plano de la vía. Deja la escala vacía para solo contar.
                   </p>
-                  <p className="text-xs text-slate-400">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo. El signo indica el lado hacia el que cruza el objeto.</p>
+                  <p className="text-xs text-muted">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo. El signo indica el lado hacia el que cruza el objeto.</p>
                 </>
               )}
-              {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-slate-500">Arrastra sobre la imagen para dibujar la zona.</p>}
+              {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-muted">Arrastra sobre la imagen para dibujar la zona.</p>}
               {hasBackgroundColor && (
                 <Field label="Color de fondo">
                   <input type="color" value={settings.color} onChange={(e) => setSettings({ ...settings, color: e.target.value })} />
@@ -742,22 +780,6 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
           </Card>
         )}
 
-        {result && (result.items.length > 0 || result.text !== undefined) && (
-          <Card title="Detalle">
-            <ul className="space-y-1 text-sm text-slate-300">
-              {result.items.map((item, i) => <li key={i}>{item}</li>)}
-            </ul>
-            {result.text !== undefined && (
-              <>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-slate-200">{result.text || 'No se encontró texto.'}</pre>
-                <Button className="mt-2" onClick={() => download('texto.txt', result.text!)}>
-                  <Download size={14} /> Descargar texto
-                </Button>
-              </>
-            )}
-          </Card>
-        )}
-
         {countLine && progress && progress.state !== 'running' && (
           <Button onClick={exportTraffic}>
             <Download size={14} /> Exportar CSV
@@ -766,6 +788,16 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
       </div>
     </div>
   )
+}
+
+function guideFor(task: VisionTask) {
+  const load = 'Usa el ejemplo, sube un archivo o abre la cámara'
+  if (task.type === 'measure') return [load, 'Marca dos puntos de largo conocido', 'Mide distancias o áreas']
+  if (task.type === 'exemplar') return [load, 'Rodea un solo objeto con un recuadro', 'Lee el conteo y el cálculo']
+  if (task.type === 'prompt') return [load, 'Elige o escribe qué buscar', 'Pulsa «Analizar»']
+  if (task.type === 'detect' && task.line) return [load, 'Arrastra para colocar la línea', 'Pulsa «Analizar»']
+  if (task.type === 'detect' && task.zone === 'inside') return [load, 'Arrastra para dibujar la zona', 'Vigila las alertas']
+  return [load, 'Pulsa «Analizar»', 'Revisa y guarda el resultado']
 }
 
 function validDuration(duration: number) {

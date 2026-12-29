@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createChat, formatLlmError, type Chat } from '../engines/llm'
 import { LLMS } from '../engines/models'
 import { subscribe, telemetry } from '../engines/runtime'
-import { Button, Card, CopyButton, fileLabelFocus, formatProgressText, inputClass, useDownloadProgress } from './common'
+import { Button, Card, CopyButton, fileLabelFocus, formatProgressText, inputClass, ProgressBar, useDownloadProgress } from './common'
 
 const LANGUAGES = ['español', 'inglés', 'portugués', 'francés', 'alemán', 'italiano', 'chino', 'japonés']
 const MAX_ATTACH_CHARS = 8000
@@ -117,8 +117,8 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="space-y-3 xl:col-start-2 xl:row-start-1">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="order-2 space-y-3 lg:order-none lg:col-start-2 lg:row-start-1">
         <Card title="Modelo local">
           <div className="space-y-3">
             <select
@@ -136,14 +136,14 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             >
               {LLMS.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.mb} MB</option>)}
             </select>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-muted">
               {custom ? (
                 <>
                   Usando {custom.name}{' '}
                   <button
                     type="button"
                     disabled={busy}
-                    className="cursor-pointer text-cyan-300 hover:underline disabled:opacity-40"
+                    className="cursor-pointer text-signal-ink underline-offset-4 hover:underline disabled:opacity-40"
                     onClick={() => {
                       reset()
                       setCustom(null)
@@ -155,7 +155,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                 </>
               ) : model.note}
             </p>
-            <label className={`${fileLabelFocus} block cursor-pointer rounded text-xs text-cyan-300 hover:underline`}>
+            <label className={`${fileLabelFocus} block cursor-pointer rounded text-xs text-signal-ink underline-offset-4 hover:underline`}>
               …o usar un archivo .litertlm propio
               <input
                 type="file"
@@ -178,22 +178,15 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             <Button onClick={clearAll} disabled={busy}>
               <Trash2 size={14} /> Nueva conversación
             </Button>
-            {!gpuReady && (
-              <p role="status" className="text-xs text-amber-300">
-                {webGpu === 'checking' ? 'Comprobando WebGPU…'
-                  : webGpu === 'not-supported' ? 'El navegador no admite WebGPU. El chat local necesita un navegador compatible.'
-                  : 'Sin adaptador WebGPU activo: el chat local requiere Chrome o Edge con aceleración por hardware. Las herramientas de visión y audio sí funcionan en CPU.'}
-              </p>
-            )}
-            <p className="text-xs text-slate-500">Los modelos pequeños pueden equivocarse. Verifica cifras, normas y textos legales.</p>
+            <p className="text-xs text-muted">Los modelos pequeños pueden equivocarse. Verifica cifras, normas y textos legales.</p>
           </div>
         </Card>
       </div>
-      <div className="flex min-h-[60vh] flex-col rounded-2xl border border-slate-800 bg-slate-900/60 xl:col-start-1 xl:row-start-1">
+      <div className="flex h-[calc(100dvh-19rem)] min-h-[26rem] min-w-0 flex-col border border-ink bg-panel lg:col-start-1 lg:row-start-1">
         {translator && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5 text-sm">
-            <span className="text-slate-400">Cada traducción se ejecuta de forma independiente.</span>
-            <label className="flex items-center gap-2 text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-sm">
+            <span className="text-muted">Cada traducción se ejecuta de forma independiente.</span>
+            <label className="flex items-center gap-2 text-muted">
               <span>Traducir al</span>
               <select className={inputClass} value={target} disabled={busy} onChange={(e) => setTarget(e.target.value)}>
                 {LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
@@ -201,15 +194,22 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             </label>
           </div>
         )}
-        <div className="flex-1 space-y-3 overflow-auto p-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 sm:p-6">
+          {!gpuReady && (
+            <p role="status" className="border-l-2 border-signal bg-paper p-3 text-sm">
+              {webGpu === 'checking' ? 'Comprobando WebGPU…'
+                : webGpu === 'not-supported' ? 'El navegador no admite WebGPU. El chat local necesita un navegador compatible.'
+                : 'Sin adaptador WebGPU activo: el chat local requiere Chrome o Edge con aceleración por hardware. Las herramientas de visión y audio sí funcionan en CPU.'}
+            </p>
+          )}
           {messages.length === 0 && (
-            <div className="space-y-2">
-              <p className="text-sm text-slate-400">Prueba con:</p>
-              <div className="flex flex-wrap gap-2">
+            <div className="max-w-xl">
+              <p className="text-2xl font-medium tracking-tight">{translator ? 'Escribe o pega un texto para traducirlo.' : 'Escribe tu pregunta o empieza con un ejemplo.'}</p>
+              <div className="mt-4 flex flex-col items-start gap-2">
                 {starters.map((s) => (
                   <Button
                     key={s}
-                    className="text-left"
+                    className="justify-start text-left"
                     onClick={() => {
                       setDraft(s)
                       textareaRef.current?.focus()
@@ -228,23 +228,23 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             return (
               <div
                 key={i}
-                className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${
+                className={`whitespace-pre-wrap break-words ${
                   m.role === 'user'
-                    ? 'ml-auto bg-cyan-400/15 text-cyan-50'
+                    ? 'ml-auto max-w-[85%] bg-ink px-4 py-2.5 text-sm text-panel'
                     : m.stopped
-                      ? 'bg-slate-800/60 italic text-slate-400'
-                      : 'bg-slate-800 text-slate-200'
+                      ? 'border-l-2 border-line pl-4 text-sm italic text-muted'
+                      : 'max-w-[68ch] border-l-2 border-signal pl-4 text-base leading-relaxed'
                 }`}
               >
                 {m.text || (isPending ? (
                   <div className="space-y-1.5">
-                    <span role="status" className="text-slate-300">
+                    <span role="status" className="text-muted">
                       {phase === 'loading' ? `${progress ? formatProgressText(progress) : 'Cargando el modelo…'} La carga no se puede cancelar desde el chat.`
                         : phase === 'stopping' ? 'Deteniendo la respuesta…' : 'Pensando…'}
                     </span>
                     {phase === 'loading' && progress && (
-                      <div className="h-1.5 w-full max-w-xs rounded-full bg-slate-700">
-                        <div className="h-full rounded-full bg-cyan-400 transition-all" style={{ width: `${percent || 30}%` }} />
+                      <div className="max-w-xs">
+                        <ProgressBar label="Descarga del modelo" percent={percent || null} />
                       </div>
                     )}
                   </div>
@@ -260,7 +260,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
           <div ref={end} />
         </div>
         {error && (
-          <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">
+          <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-danger bg-paper p-3 text-sm text-danger">
             <span role="alert" className="flex-1">{error}</span>
             {lastFailed && (
               <Button className="px-2.5 py-1 text-xs" disabled={busy || !gpuReady} onClick={() => void send(lastFailed, true)}>
@@ -269,15 +269,15 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
             )}
           </div>
         )}
-        {attachmentNote && <p className="mx-4 mb-2 text-xs text-amber-300">{attachmentNote}</p>}
+        {attachmentNote && <p className="mx-4 mb-2 text-xs text-signal-ink">{attachmentNote}</p>}
         <form
-          className="flex items-end gap-2 border-t border-slate-800 p-3"
+          className="flex items-end gap-2 border-t border-ink p-3"
           onSubmit={(e) => {
             e.preventDefault()
             void send(draft)
           }}
         >
-          <label className={`${fileLabelFocus} cursor-pointer rounded-xl p-2.5 text-slate-400 hover:bg-slate-800`} title="Adjuntar texto (.txt, .md, .csv, .json)">
+          <label className={`${fileLabelFocus} cursor-pointer grid min-h-11 min-w-11 place-items-center rounded-sm hover:bg-paper`} title="Adjuntar texto (.txt, .md, .csv, .json)">
             <Paperclip size={18} />
             <input
               type="file"

@@ -2,10 +2,10 @@ import { AudioLines, Download, FileAudio, Mic, Sparkles, Square, Users } from 'l
 import { useEffect, useRef, useState } from 'react'
 import { decodeAudio, loadSoundClassifier, loadTranscriber, type SoundEvent, type Utterance, type WhisperLanguage, type WhisperSize } from '../engines/audio'
 import type { Sample } from '../tools/catalog'
-import { Button, Card, CopyButton, download, errorText, Field, fileLabelFocus, formatProgressText, inputClass, Stat, useDownloadProgress } from './common'
+import { Button, Card, CopyButton, download, errorText, Field, fileButtonClass, fileLabelFocus, formatProgressText, inputClass, ProgressBar, Stat, Steps, useDownloadProgress } from './common'
 import { sampleUrl } from './samples'
 
-const COLORS = ['text-cyan-300', 'text-lime-300', 'text-amber-300', 'text-pink-300', 'text-violet-300', 'text-rose-300']
+const COLORS = ['text-signal-ink', 'text-[#1d4ed8]', 'text-[#166534]', 'text-[#86198f]', 'text-[#7c5c00]', 'text-[#0f6674]']
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const clockPrecise = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`
 
@@ -138,15 +138,16 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
   const topSounds = [...(events ?? []).reduce((m, e) => m.set(e.labels[0].label, (m.get(e.labels[0].label) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1])
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="space-y-3">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0 space-y-3">
+        <Steps steps={[sample ? 'Usa el ejemplo, sube un audio o graba' : 'Sube un audio o graba', task === 'sounds' ? 'Pulsa «Detectar sonidos»' : 'Pulsa «Transcribir»', 'Toca un tiempo para escucharlo']} />
         <div className="flex flex-wrap items-center gap-2">
           {sample && (
             <Button disabled={!!status || recording} onClick={() => void sampleUrl(sample).then((url) => useClip(url, 'Conversación de ejemplo (inglés)')).catch((e) => setError(errorText(e)))}>
-              <Sparkles size={16} /> Ejemplo
+              <Sparkles size={16} /> Usar ejemplo
             </Button>
           )}
-          <label className={`${fileLabelFocus} inline-flex items-center gap-2 rounded-xl bg-slate-800/70 px-3.5 py-2 text-sm ring-1 ring-inset ring-slate-700 ${status || recording ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:bg-slate-700'}`}>
+          <label className={`${fileLabelFocus} ${fileButtonClass} ${status || recording ? 'pointer-events-none opacity-40' : ''}`}>
             <FileAudio size={16} /> Subir audio o video
             <input
               type="file"
@@ -163,7 +164,7 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
           <Button variant={recording ? 'active' : 'ghost'} disabled={!!status} onClick={toggleRecording}>
             {recording ? <Square size={16} /> : <Mic size={16} />} {recording ? 'Detener grabación' : 'Grabar'}
           </Button>
-          <Button variant="primary" className="ml-auto" disabled={!clip || !!status || recording} onClick={run}>
+          <Button variant="primary" className="w-full sm:ml-auto sm:w-auto sm:min-w-44" disabled={!clip || !!status || recording} onClick={run}>
             <AudioLines size={16} /> {task === 'sounds' ? 'Detectar sonidos' : 'Transcribir'}
           </Button>
         </div>
@@ -172,32 +173,35 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
           {clip ? (
             <audio ref={audioRef} controls src={clip.url} className="w-full" />
           ) : (
-            <p className="text-sm text-slate-400">{sample ? 'Sube un archivo, graba con el micrófono o usa el ejemplo.' : 'Sube un archivo o graba con el micrófono.'}</p>
+            <p className="text-sm text-muted">{sample ? 'Sube un archivo, graba con el micrófono o usa el ejemplo.' : 'Sube un archivo o graba con el micrófono.'}</p>
           )}
           {status && (
-            <p className="mt-3 text-sm text-cyan-200">
-              {progress ? formatProgressText(progress) : status}
-            </p>
+            <div role="status" className="mt-3 space-y-2 font-mono text-xs">
+              <p>{progress ? formatProgressText(progress) : status}</p>
+              <ProgressBar label="Progreso" percent={progress?.total ? Math.min(100, (progress.loaded / progress.total) * 100) : null} />
+            </div>
           )}
-          {error && <p className="mt-3 rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{error}</p>}
+          {error && <p className="mt-3 border-l-2 border-danger bg-panel p-3 text-sm text-danger">{error}</p>}
         </Card>
 
         {utterances && (
           <Card title="Transcripción">
-            {utterances.length === 0 && !status && <p className="text-sm text-slate-500">No se detectó voz.</p>}
-            <ul className="space-y-2">
+            {utterances.length === 0 && !status && <p className="text-sm text-muted">No se detectó voz.</p>}
+            <ul className="divide-y divide-line border-y border-line bg-panel">
               {utterances.map((u, idx) => (
-                <li key={`${u.start}-${idx}`} className="text-sm text-slate-200">
+                <li key={`${u.start}-${idx}`} className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 px-3 py-3 text-base leading-relaxed">
                   <button
                     type="button"
                     onClick={() => seekTo(u.start)}
                     title="Saltar a este momento del audio"
-                    className="mr-2 cursor-pointer text-xs tabular-nums text-slate-500 hover:text-cyan-300"
+                    className="min-h-7 cursor-pointer self-start text-left font-mono text-xs text-muted underline-offset-4 hover:text-ink hover:underline"
                   >
                     {clock(u.start)}
                   </button>
+                  <p>
                   {diarize && <span className={`mr-2 font-semibold ${COLORS[u.speaker % COLORS.length]}`}>{speakerName(u.speaker)}:</span>}
                   {u.text}
+                  </p>
                 </li>
               ))}
             </ul>
@@ -214,14 +218,14 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
 
         {events && (
           <Card title="Línea de tiempo">
-            <ul className="max-h-96 space-y-1 overflow-auto text-sm text-slate-300">
+            <ul className="max-h-96 divide-y divide-line overflow-auto border-y border-line bg-panel text-sm">
               {events.map((e, idx) => (
-                <li key={`${e.time}-${idx}`}>
+                <li key={`${e.time}-${idx}`} className="px-3 py-2">
                   <button
                     type="button"
                     onClick={() => seekTo(e.time)}
                     title="Saltar a este momento del audio"
-                    className="mr-2 cursor-pointer text-xs tabular-nums text-slate-500 hover:text-cyan-300"
+                    className="mr-3 cursor-pointer font-mono text-xs text-muted hover:text-ink hover:underline"
                   >
                     {clockPrecise(e.time)}
                   </button>
@@ -242,6 +246,11 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
       </div>
 
       <div className="space-y-3">
+        {!utterances && !events && (
+          <Card title="Resultados">
+            <p className="text-sm text-muted">{task === 'sounds' ? 'Aquí verás los sonidos principales.' : diarize ? 'Aquí verás cuántas personas hablan y podrás ponerles nombre.' : 'El texto aparecerá bajo el reproductor.'}</p>
+          </Card>
+        )}
         {diarize && utterances && found.length > 0 && (
           <Card title="Participantes">
             <Stat label="personas detectadas" value={<span className="inline-flex items-center gap-2"><Users size={20} /> {found.length}</span>} />
@@ -254,7 +263,7 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
         )}
         {events && (
           <Card title="Sonidos principales">
-            <ul className="space-y-1 text-sm text-slate-300">
+            <ul className="space-y-1 text-sm text-muted">
               {topSounds.slice(0, 8).map(([label, n]) => <li key={label}>{label} — {((n / events.length) * 100).toFixed(0)}% del tiempo</li>)}
             </ul>
           </Card>
@@ -281,7 +290,7 @@ export function AudioWorkspace({ task, diarize = false, sample }: { task: 'trans
                   </select>
                 </Field>
               )}
-              <p className="text-xs text-slate-500">Todo se procesa en este equipo; el audio no se envía a ningún servidor.</p>
+              <p className="text-xs text-muted">Todo se procesa en este equipo; el audio no se envía a ningún servidor.</p>
             </div>
           </Card>
         )}

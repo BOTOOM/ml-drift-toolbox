@@ -51,18 +51,18 @@ export function ModelCacheManager() {
   return (
     <>
       <Button onClick={() => { dialog.current?.showModal(); if (!busy) void update() }} aria-haspopup="dialog">
-        <Database size={16} aria-hidden="true" /> Modelos
+        <Database size={16} aria-hidden="true" /> <span className="max-sm:sr-only">Modelos</span>
       </Button>
       <dialog
         ref={dialog}
         aria-labelledby={title}
         aria-describedby={description}
-        className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 backdrop:bg-slate-950/75"
+        className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto border border-ink bg-panel p-5 text-ink backdrop:bg-ink/60"
       >
         <header className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h2 id={title} className="text-lg font-semibold">Modelos en caché</h2>
-            <p id={description} className="mt-1 text-sm text-slate-300">
+            <p id={description} className="mt-1 text-sm text-muted">
               Descargas guardadas en este navegador. Si borras un modelo, volverá a descargarse cuando haga falta.
             </p>
           </div>
@@ -71,18 +71,18 @@ export function ModelCacheManager() {
           </Button>
         </header>
 
-        <div role="status" className="text-sm text-slate-300">
+        <div role="status" className="text-sm text-muted">
           {busy ? 'Actualizando la caché…' : status}
         </div>
-        {error && <p role="alert" className="mb-3 text-sm text-rose-200">{error}</p>}
-        {models && models.length === 0 && !busy && <p className="rounded-xl bg-slate-800/70 p-3 text-sm text-slate-300">Todavía no hay modelos en caché.</p>}
+        {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+        {models && models.length === 0 && !busy && <p className="border border-line p-3 text-sm text-muted">Todavía no hay modelos en caché.</p>}
         {!!models?.length && (
-          <ul className="mt-2 divide-y divide-slate-700 rounded-xl border border-slate-700">
+          <ul className="mt-2 divide-y divide-line border border-line">
             {models.map((model) => (
               <li key={`${model.store}:${model.id}`} className="flex items-center justify-between gap-3 p-3">
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium">{model.label}</p>
-                  <p className="text-xs text-slate-300">
+                  <p className="text-xs text-muted">
                     {model.store === 'chat' ? 'Chat' : 'Visión y audio'}
                     {model.bytes !== undefined && ` · ${model.bytes < 100_000 ? '<0,1 MB' : size.format(model.bytes / 1e6)}`}
                     {model.files !== model.totalFiles && ` · ${model.files} de ${model.totalFiles} archivos`}
@@ -104,7 +104,7 @@ export function ModelCacheManager() {
           <Button disabled={busy} onClick={() => void update()}>Actualizar</Button>
           <Button
             disabled={busy || !models?.length}
-            className="text-rose-200"
+            className="text-danger"
             onClick={() => void update(async () => {
               const results = await Promise.allSettled([clearCachedAppModels(), clearCachedChatModels()])
               if (results.some((result) => result.status === 'rejected')) throw new Error('No se pudo vaciar la caché')

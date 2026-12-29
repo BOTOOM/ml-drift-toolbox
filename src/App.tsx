@@ -1,12 +1,14 @@
-import { ArrowLeft, Cpu, Menu, Search, X, Zap } from 'lucide-react'
+import { ArrowLeft, ArrowRight, AudioLines, Cpu, Menu, MessageSquare, ScanEye, Search, X, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import { MODELS, totalMb } from './engines/models'
 import { probeWebGpu, publish, subscribe, telemetry, type Accelerator } from './engines/runtime'
 import { AREAS, searchTools, TOOLS, toolModels, type AreaId, type Tool } from './tools/catalog'
 import { AudioWorkspace } from './ui/AudioWorkspace'
 import { ChatWorkspace } from './ui/ChatWorkspace'
-import { inputClass } from './ui/common'
+import { Mark } from './ui/Brand'
+import { Button, inputClass, ProgressBar } from './ui/common'
 import { ModelCacheManager } from './ui/ModelCacheManager'
+import { sampleUrl } from './ui/samples'
 import { VisionWorkspace } from './ui/VisionWorkspace'
 
 const useHash = () =>
@@ -24,22 +26,37 @@ const useTelemetry = () => {
 }
 
 type AreaFilter = AreaId | 'all'
-const areaFilters = [{ id: 'all' as const, name: 'Todas las áreas', emoji: '🧰' }, ...AREAS]
+const areaFilters = [{ id: 'all' as const, name: 'Todas las áreas' }, ...AREAS]
+const areaNumber = (id: AreaFilter) => (id === 'all' ? '00' : String(AREAS.findIndex((a) => a.id === id) + 1).padStart(2, '0'))
 
-function AreaNavigation({ area, counts, select }: { area: AreaFilter; counts: Record<AreaFilter, number>; select: (area: AreaFilter) => void }) {
+const KINDS = {
+  vision: { name: 'Foto y video', Icon: ScanEye },
+  audio: { name: 'Audio', Icon: AudioLines },
+  chat: { name: 'Texto', Icon: MessageSquare },
+}
+type KindFilter = Tool['kind'] | 'all'
+
+const FEATURED = [
+  { id: 'trafico', hint: 'Cuenta vehículos en un video' },
+  { id: 'ladrillos', hint: 'Rodea un ladrillo y cuéntalos todos' },
+  { id: 'recibos', hint: 'Lee un recibo y su total' },
+  { id: 'anonimizar', hint: 'Difumina rostros antes de compartir' },
+]
+
+function AreaNavigation({ area, counts, select }: { area: AreaFilter; counts: Record<string, number>; select: (area: AreaFilter) => void }) {
   return (
-    <nav aria-label="Áreas del catálogo" className="space-y-1">
+    <nav aria-label="Áreas del catálogo" className="border-t border-line">
       {areaFilters.map((a) => (
         <button
           type="button"
           key={a.id}
           aria-pressed={area === a.id}
           onClick={() => select(a.id)}
-          className={`flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-sm lg:min-h-9 ${area === a.id ? 'bg-cyan-400/15 text-cyan-200' : 'text-slate-300 hover:bg-slate-900'}`}
+          className={`flex min-h-11 w-full cursor-pointer items-center gap-3 border-b border-line px-2 py-1.5 text-left text-sm lg:min-h-9 ${area === a.id ? 'bg-ink text-panel' : 'hover:bg-panel'}`}
         >
-          <span aria-hidden="true">{a.emoji}</span>
+          <span aria-hidden="true" className={`font-mono text-xs ${area === a.id ? 'text-signal' : 'text-muted'}`}>{areaNumber(a.id)}</span>
           <span className="flex-1">{a.name}</span>
-          <span className="text-xs text-slate-400">{counts[a.id]}</span>
+          <span className="font-mono text-xs tabular-nums opacity-70">{counts[a.id] ?? 0}</span>
         </button>
       ))}
     </nav>
@@ -57,27 +74,27 @@ function TelemetryBar() {
   const autoLabel = t.webGpu === 'available' ? 'Auto (WebGPU)' : t.webGpu === 'checking' ? 'Auto' : 'Auto (WASM)'
   const webGpuUnavailable = t.webGpu === 'not-supported' || t.webGpu === 'no-adapter'
   return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-400 sm:w-auto">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2 font-mono text-xs sm:w-auto">
       {t.progress ? (
         <div className="w-60 min-w-0 max-w-full" role="status">
           <div className="truncate">
             Descargando {t.progress.label} · {formatMb(t.progress.loaded)}
             {percent !== null ? ` / ${formatMb(t.progress.total)} MB (${percent.toFixed(0)}%)` : ' MB'}
           </div>
-          <div className="mt-1 h-1.5 rounded-full bg-slate-800">
-            <div className="h-full rounded-full bg-cyan-400 transition-all" style={{ width: `${percent ?? 30}%` }} />
+          <div className="mt-1">
+            <ProgressBar label="Descarga del modelo" percent={percent} />
           </div>
         </div>
       ) : (
         t.latencyMs > 0 && (
-          <span className="hidden tabular-nums sm:inline" title={t.lastModel}>
+          <span className="hidden text-muted tabular-nums sm:inline" title={t.lastModel}>
             {t.latencyMs.toFixed(0)} ms · {(1000 / t.latencyMs).toFixed(1)} inf/s · {t.backend.toUpperCase()}
           </span>
         )
       )}
       <label className="flex min-w-0 flex-wrap items-center gap-1.5" title="Acelerador para los modelos locales">
         {t.accelerator === 'wasm' || webGpuUnavailable ? <Cpu size={14} aria-hidden="true" /> : <Zap size={14} aria-hidden="true" />}
-        <span>Acelerador</span>
+        <span className="label">Acelerador</span>
         <select aria-label="Acelerador" aria-describedby={webGpuUnavailable ? 'gpu-unavailable' : undefined} className={`${inputClass} min-h-11 max-w-full sm:min-h-0`} value={t.accelerator} onChange={(e) => publish({ accelerator: e.target.value as Accelerator, fallback: null })}>
           <option value="auto">{autoLabel}</option>
           <option value="webgpu" disabled={t.webGpu !== 'available'}>GPU (WebGPU)</option>
@@ -96,24 +113,47 @@ function FallbackNotice() {
     : webGpu === 'not-supported' ? 'El navegador no admite WebGPU.' : 'No se encontró un adaptador WebGPU.'
   return (
     <div role="status">
-      {fallback && <p className="mb-4 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-sm text-amber-100">
+      {fallback && <p className="mb-4 border-l-2 border-signal bg-panel p-3 text-sm">
         {fallback.model} se ejecuta en WASM (CPU). {reason}
       </p>}
     </div>
   )
 }
 
-function ToolCard({ tool, onOpen }: { tool: Tool; onOpen: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+function ToolRow({ tool, onOpen }: { tool: Tool; onOpen: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   const models = toolModels(tool)
   const size = models.reduce((s, m) => s + totalMb(m), 0)
+  const { Icon, name } = KINDS[tool.kind]
   return (
-    <a href={`#/t/${tool.id}`} onClick={onOpen} className="group flex flex-col rounded-2xl border border-slate-800 bg-slate-900/60 p-4 transition hover:-translate-y-0.5 hover:border-cyan-400/60 hover:bg-slate-900">
-      <span className="text-2xl" aria-hidden="true">{AREAS.find((a) => a.id === tool.area)!.emoji}</span>
-      <h4 className="mt-2 font-semibold text-slate-100 group-hover:text-cyan-200">{tool.title}</h4>
-      <p className="mt-1 flex-1 text-sm text-slate-400">{tool.description}</p>
-      <p className="mt-3 text-xs text-slate-400">
-        {tool.kind === 'chat' ? 'Modelo de lenguaje local' : models.length ? `${models.map((m) => MODELS[m].name).join(' + ')} · ${size.toFixed(0)} MB` : 'Sin descarga de modelo'}
+    <a href={`#/t/${tool.id}`} onClick={onOpen} className="group flex min-w-0 flex-col border-r border-b border-line bg-panel p-4 transition-colors hover:bg-ink hover:text-panel">
+      <div className="flex items-start justify-between gap-3">
+        <h4 className="text-base leading-snug font-semibold">{tool.title}</h4>
+        <ArrowRight size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted transition-transform group-hover:translate-x-1 group-hover:text-signal" />
+      </div>
+      <p className="mt-1 flex-1 text-sm text-muted group-hover:text-panel/80">{tool.description}</p>
+      <p className="label mt-4 flex items-center gap-1.5 group-hover:text-panel/70" title={models.map((m) => MODELS[m].name).join(' + ') || undefined}>
+        <Icon size={13} aria-hidden="true" />
+        {name} · {tool.kind === 'chat' ? 'modelo de lenguaje' : models.length ? `${size < 1 ? '<1' : size.toFixed(0)} MB` : 'sin descarga'}
       </p>
+    </a>
+  )
+}
+
+function Featured({ tool, hint, onOpen }: { tool: Extract<Tool, { kind: 'vision' }>; hint: string; onOpen: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    void sampleUrl(tool.sample).then(setUrl)
+  }, [tool.sample])
+  const media = 'h-24 w-full object-cover sm:h-32'
+  return (
+    <a href={`#/t/${tool.id}`} onClick={onOpen} className="group min-w-0 bg-screen text-panel">
+      {tool.sample === 'trafico'
+        ? <video src={url ? `${url}#t=2` : undefined} muted playsInline preload="metadata" aria-hidden="true" className={media} />
+        : <img src={url || undefined} alt="" className={`${media} ${tool.sample === 'documento' ? 'object-top' : ''}`} />}
+      <span className="flex items-center justify-between gap-2 border-t-2 border-signal px-3 py-2 text-sm">
+        {hint}
+        <ArrowRight size={16} aria-hidden="true" className="shrink-0 transition-transform group-hover:translate-x-1" />
+      </span>
     </a>
   )
 }
@@ -122,6 +162,7 @@ export function App() {
   const hash = useHash()
   const [query, setQuery] = useState('')
   const [area, setArea] = useState<AreaFilter>('all')
+  const [kind, setKind] = useState<KindFilter>('all')
   const [menuOpen, setMenuOpen] = useState(false)
   const results = useRef<HTMLHeadingElement>(null)
   const header = useRef<HTMLElement>(null)
@@ -132,9 +173,9 @@ export function App() {
   const previous = useRef<{ y: number; href: string } | null>(null)
   const revealOnReturn = useRef(false)
   const tool = TOOLS.find((t) => hash === `#/t/${t.id}`)
-  const matching = searchTools(query)
-  const counts: Record<AreaFilter, number> = { all: matching.length, civil: 0, sst: 0, meca: 0, ambiente: 0, cocina: 0, legal: 0, lenguaje: 0, diaria: 0 }
-  for (const item of matching) counts[item.area]++
+  const matching = searchTools(query).filter((item) => kind === 'all' || item.kind === kind)
+  const counts: Record<string, number> = { all: matching.length }
+  for (const item of matching) counts[item.area] = (counts[item.area] ?? 0) + 1
   const visible = area === 'all' ? matching : matching.filter((item) => item.area === area)
   const activeArea = areaFilters.find((item) => item.id === area)!
   const hasQuery = !!query.trim()
@@ -207,15 +248,24 @@ export function App() {
     }
   }
 
+  const home = (
+    <a href="#" onClick={(event) => { event.preventDefault(); setKind('all'); select('all') }} className="flex items-center gap-2.5">
+      <Mark />
+      <span className="leading-none">
+        <span className="block font-semibold tracking-tight">ML Drift</span>
+        <span className="label">Toolbox</span>
+      </span>
+    </a>
+  )
+  const toolArea = tool && AREAS.find((a) => a.id === tool.area)!
+  const siblings = tool ? TOOLS.filter((t) => t.area === tool.area && t.id !== tool.id) : []
+
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
-      <aside className="hidden border-r border-slate-800 p-4 lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-auto">
-        <div className="mb-6 flex items-center justify-between">
-          <a href="#" onClick={(event) => { event.preventDefault(); select('all') }} className="text-lg font-bold text-slate-50">
-            ML Drift <span className="text-cyan-300">Toolbox</span>
-          </a>
-        </div>
+    <div className="min-h-screen lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
+      <aside className="hidden border-r border-ink p-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:overflow-auto">
+        <div className="mb-5">{home}</div>
         <AreaNavigation area={area} counts={counts} select={select} />
+        <p className="label mt-auto pt-6 leading-relaxed">Procesa en tu equipo.<br />Sin servidor.</p>
       </aside>
 
       <dialog
@@ -233,75 +283,117 @@ export function App() {
           const next = event.shiftKey ? last : first
           next.focus()
         }}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-auto bg-slate-950 p-4 text-slate-200"
+        className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-auto bg-paper p-4 text-ink"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 id="area-menu-title" className="text-lg font-bold">Áreas del catálogo</h2>
-          <button ref={closeMenu} type="button" className="grid size-11 place-items-center rounded-lg" onClick={() => menu.current?.close()} aria-label="Cerrar menú de áreas"><X aria-hidden="true" /></button>
+          <h2 id="area-menu-title" className="text-lg font-semibold">Áreas del catálogo</h2>
+          <button ref={closeMenu} type="button" className="grid size-11 cursor-pointer place-items-center" onClick={() => menu.current?.close()} aria-label="Cerrar menú de áreas"><X aria-hidden="true" /></button>
         </div>
         <AreaNavigation area={area} counts={counts} select={select} />
       </dialog>
 
       <main className="min-w-0">
-        <header ref={header} className="sticky top-0 z-20 flex items-center gap-2 border-b border-slate-800 bg-slate-950/95 px-4 py-2 backdrop-blur">
-          <button ref={menuTrigger} type="button" className="inline-flex min-h-11 min-w-11 shrink-0 items-center gap-1.5 rounded-lg bg-slate-800 px-2.5 text-sm text-slate-200 lg:hidden" onClick={showAreas} aria-haspopup="dialog" aria-controls="area-menu" aria-expanded={menuOpen}><Menu size={18} aria-hidden="true" /> Áreas</button>
-          <div className="relative min-w-0 flex-1 sm:max-w-sm">
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+        <header ref={header} className="sticky top-0 z-20 flex items-center gap-2 border-b border-ink bg-paper px-4 py-2 lg:px-8">
+          <button ref={menuTrigger} type="button" className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 text-sm lg:hidden" onClick={showAreas} aria-haspopup="dialog" aria-controls="area-menu" aria-expanded={menuOpen}><Menu size={18} aria-hidden="true" /> Áreas</button>
+          <div className="relative min-w-0 flex-1 sm:max-w-md">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
             <input
               ref={search}
               type="search"
               aria-label="Buscar herramientas"
-              className={`${inputClass} min-h-11 w-full pl-9 sm:min-h-9`}
-              placeholder="Buscar herramienta…"
+              className={`${inputClass} min-h-11 w-full pl-9 sm:min-h-10`}
+              placeholder="¿Qué necesitas hacer?"
               value={query}
               onChange={(e) => updateQuery(e.target.value)}
             />
           </div>
-          <ModelCacheManager />
+          <div className="ml-auto">
+            <ModelCacheManager />
+          </div>
         </header>
 
-        <div className="p-4 lg:p-6">
+        <div className="mx-auto max-w-7xl p-4 lg:p-8">
           {tool ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <a href="#" className="inline-flex min-h-11 min-w-11 items-center gap-1 text-sm text-slate-300 hover:text-cyan-200"><ArrowLeft size={14} aria-hidden="true" /> Volver al catálogo</a>
+                <a href="#" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={14} aria-hidden="true" /> Volver al catálogo</a>
                 {tool.kind !== 'chat' && <TelemetryBar />}
               </div>
-              <h1 className="mt-2 text-2xl font-bold text-slate-50">{tool.title}</h1>
-              <p className="mb-4 text-sm text-slate-400">{tool.description}</p>
+              <div className="mt-2 mb-5 border-b border-ink pb-4">
+                <p className="label"><span className="text-signal-ink">{areaNumber(tool.area)}</span> {toolArea!.name}</p>
+                <h1 className="mt-1 text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">{tool.title}</h1>
+                <p className="mt-1.5 max-w-2xl text-muted">{tool.description}</p>
+              </div>
               {tool.kind !== 'chat' && <FallbackNotice />}
               <ToolView key={tool.id} tool={tool} />
+              {siblings.length > 0 && (
+                <nav aria-label="Más herramientas de esta área" className="mt-12 border-t border-ink pt-3">
+                  <h2 className="label mb-2">Más en {toolArea!.name}</h2>
+                  <ul className="flex flex-wrap gap-2">
+                    {siblings.map((t) => <li key={t.id}><a href={`#/t/${t.id}`} className="inline-flex min-h-10 items-center border border-line bg-panel px-3 py-1.5 text-sm hover:border-ink">{t.title}</a></li>)}
+                  </ul>
+                </nav>
+              )}
             </>
           ) : (
             <>
-              <div className="mb-5 rounded-3xl border border-slate-800 bg-gradient-to-br from-cyan-500/15 via-slate-900 to-violet-500/10 p-5 sm:p-6">
-                <h1 className="text-2xl font-bold text-slate-50 sm:text-3xl">{TOOLS.length} herramientas de IA en tu navegador</h1>
-                <p className="mt-2 max-w-2xl text-sm text-slate-300">Busca o elige una de las {AREAS.length} áreas. Abre una herramienta para trabajar con fotos, video, audio o texto, o usa un ejemplo cuando esté disponible.</p>
-                <p className="mt-2 max-w-2xl text-sm text-slate-300">Algunas herramientas descargan un modelo la primera vez. Tus fotos, videos, audios y textos se procesan en tu dispositivo y no se envían a un servidor.</p>
-              </div>
-              <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-                <h2 ref={results} className="text-xl font-semibold text-slate-100">Resultados del catálogo</h2>
-                <span aria-live="polite" aria-atomic="true" className="text-sm text-slate-300">{visible.length} {visible.length === 1 ? 'herramienta' : 'herramientas'}</span>
-                <span className="rounded-full border border-cyan-400/30 bg-cyan-400/10 px-3 py-1 text-sm text-cyan-200">{activeArea.name}</span>
+              {area === 'all' && !hasQuery && (
+                <div className="mb-10">
+                  <h1 className="max-w-3xl text-4xl leading-[1.05] font-semibold tracking-tight sm:text-5xl">Un banco de trabajo de IA que se queda en tu equipo.</h1>
+                  <p className="mt-4 max-w-2xl text-muted">{TOOLS.length} herramientas en {AREAS.length} áreas para fotos, video, audio y texto. Tus archivos no se envían a ningún servidor; algunos modelos se descargan la primera vez.</p>
+                  <ol className="mt-6 grid gap-px border-y border-ink bg-line sm:grid-cols-3">
+                    {['Elige una herramienta o busca lo que necesitas', 'Prueba con el ejemplo o carga tu archivo', 'Lee el resultado, cópialo o descárgalo'].map((step, i) => (
+                      <li key={step} className="flex gap-3 bg-paper py-3 pr-4 sm:px-3">
+                        <span className="font-mono text-sm text-signal-ink">{i + 1}</span>
+                        <span className="text-sm">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                  <h2 className="label mt-8 mb-3">Empieza con un ejemplo</h2>
+                  <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                    {FEATURED.map(({ id, hint }) => {
+                      const featured = TOOLS.find((t) => t.id === id)
+                      return featured?.kind === 'vision' ? <Featured key={id} tool={featured} hint={hint} onOpen={markTool} /> : null
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 ref={results} className="text-2xl font-semibold tracking-tight">{area === 'all' ? 'Catálogo' : activeArea.name}</h2>
+                  <p aria-live="polite" aria-atomic="true" className="label mt-1">{visible.length} {visible.length === 1 ? 'herramienta' : 'herramientas'}</p>
+                </div>
+                <div role="group" aria-label="Tipo de entrada" className="flex flex-wrap gap-1">
+                  {(['all', 'vision', 'audio', 'chat'] as const).map((k) => (
+                    <Button key={k} variant={kind === k ? 'active' : 'ghost'} aria-pressed={kind === k} onClick={() => setKind(k)}>
+                      {k === 'all' ? 'Todo' : KINDS[k].name}
+                    </Button>
+                  ))}
+                </div>
               </div>
               {(hasQuery || area !== 'all') && (
                 <div className="mb-4 flex flex-wrap gap-2">
-                  {hasQuery && <button type="button" className="min-h-11 rounded-lg bg-slate-800 px-3 text-sm" onClick={() => { updateQuery(''); search.current?.focus({ preventScroll: true }) }}>Limpiar búsqueda</button>}
-                  {area !== 'all' && <button type="button" className="min-h-11 rounded-lg bg-slate-800 px-3 text-sm" onClick={() => select('all')}>Quitar filtro de área</button>}
+                  {hasQuery && <Button onClick={() => { updateQuery(''); search.current?.focus({ preventScroll: true }) }}>Limpiar búsqueda</Button>}
+                  {area !== 'all' && <Button onClick={() => select('all')}>Quitar filtro de área</Button>}
                 </div>
               )}
               {AREAS.filter((a) => visible.some((t) => t.area === a.id)).map((a) => (
-                <section key={a.id} className="mb-8">
-                  <h3 className="mb-3 text-lg font-semibold text-slate-200"><span aria-hidden="true">{a.emoji}</span> {a.name}</h3>
-                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {visible.filter((t) => t.area === a.id).map((t) => <ToolCard key={t.id} tool={t} onOpen={markTool} />)}
+                <section key={a.id} className="mb-10">
+                  <h3 className="flex items-baseline gap-3 border-b border-ink pb-2 text-lg font-semibold">
+                    <span aria-hidden="true" className="font-mono text-sm text-signal-ink">{areaNumber(a.id)}</span> {a.name}
+                  </h3>
+                  <div className="grid border-l border-line sm:grid-cols-2 xl:grid-cols-3">
+                    {visible.filter((t) => t.area === a.id).map((t) => <ToolRow key={t.id} tool={t} onOpen={markTool} />)}
                   </div>
                 </section>
               ))}
               {!visible.length && (
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+                <div className="border border-line bg-panel p-5">
                   <p className="font-semibold">No encontramos herramientas {area === 'all' ? 'para tu búsqueda' : `en «${activeArea.name}» con esta búsqueda`}.</p>
-                  <p className="mt-1 text-sm text-slate-300">{area === 'all' ? 'Prueba con otra palabra o limpia la búsqueda.' : 'Prueba con otra palabra o quita el filtro para buscar en todas las áreas.'}</p>
+                  <p className="mt-1 text-sm text-muted">
+                    {area === 'all' ? 'Prueba con otra palabra o limpia la búsqueda.' : 'Prueba con otra palabra o quita el filtro para buscar en todas las áreas.'}
+                    {kind !== 'all' && ' También puedes elegir «Todo» en el tipo de entrada.'}
+                  </p>
                 </div>
               )}
             </>
