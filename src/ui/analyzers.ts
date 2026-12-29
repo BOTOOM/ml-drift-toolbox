@@ -33,6 +33,7 @@ export interface Result {
   text?: string
   exemplarMatches?: Box[]
   answerKey?: string
+  note?: string
 }
 
 export interface FrameInfo {
@@ -156,6 +157,42 @@ const tally = (labels: string[]) => {
   return [...counts].sort((a, b) => b[1] - a[1])
 }
 
+const trafficGroup = (event: CrossEvent) => event.classId === CLASS.person ? 'persona_detectada' : 'vehiculo'
+
+export function summarizeTraffic(events: CrossEvent[], pixelsPerMeter: number): Result {
+  const vehicles = events.filter((event) => trafficGroup(event) === 'vehiculo')
+  const people = events.filter((event) => trafficGroup(event) === 'persona_detectada')
+  const speeds = vehicles.flatMap(({ speedKmh }) => speedKmh === null ? [] : [speedKmh])
+  const stats: Result['stats'] = [
+    { label: 'Vehículos que cruzaron', value: vehicles.length },
+    { label: 'Personas detectadas', value: people.length },
+    { label: 'Vehículos · sentido A (+1)', value: vehicles.filter(({ direction }) => direction === 1).length },
+    { label: 'Personas detectadas · sentido A (+1)', value: people.filter(({ direction }) => direction === 1).length },
+    { label: 'Vehículos · sentido B (−1)', value: vehicles.filter(({ direction }) => direction === -1).length },
+    { label: 'Personas detectadas · sentido B (−1)', value: people.filter(({ direction }) => direction === -1).length },
+    { label: 'velocidad media vehicular (km/h)', value: speeds.length ? (speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length).toFixed(1) : '—' },
+  ]
+  if (pixelsPerMeter > 0 && Number.isFinite(pixelsPerMeter)) {
+    stats.push({ label: 'vehículos con velocidad estimada', value: speeds.length })
+  }
+  const items = tally(vehicles.map(({ classId }) => COCO[classId])).map(([label, n]) => `Cruces de vehículos · ${label}: ${n}`)
+  if (people.length) items.push(`Cruces de personas detectadas: ${people.length}`)
+  const note = people.length
+    ? vehicles.length
+      ? 'Las detecciones de personas pueden incluir ocupantes de motos o bicicletas. Son cruces detectados, no un conteo de personas únicas.'
+      : 'Son cruces detectados, no un conteo de personas únicas.'
+    : undefined
+  return { stats, items, note }
+}
+
+export function trafficCsv(events: CrossEvent[], scale: string, status: 'completo' | 'parcial') {
+  const rows = events.map((event) => [
+    event.time.toFixed(2), COCO[event.classId], event.direction > 0 ? '+1' : '-1',
+    event.speedKmh?.toFixed(1) ?? '', scale, status, trafficGroup(event),
+  ].join(','))
+  return ['tiempo_s,clase,sentido,velocidad_kmh,px_per_m,estado,grupo', ...rows].join('\n')
+}
+
 export const depthAt = (map: DepthMap, x: number, y: number) =>
   map.values[Math.min(map.height - 1, Math.floor(y * map.height)) * map.width + Math.min(map.width - 1, Math.floor(x * map.width))]
 
@@ -194,22 +231,16 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       })
       const stats: Result['stats'] = []
       let items = tally(shown.map((d) => COCO[d.classId])).map(([label, n]) => `${label}: ${n}`)
+      let note: string | undefined
       if (task.line) {
         const [a, b] = marks.line
         if (tracks) session.events.push(...countCrossings(tracks, a, b, time, settings.pixelsPerMeter))
         drawCountingLine(ctx, marks.line)
-        const speeds = session.events.flatMap((e) => e.classId !== CLASS.person && e.speedKmh !== null ? [e.speedKmh] : [])
-        stats.push(
-          { label: 'cruzaron la línea', value: session.events.length },
-          { label: 'velocidad media vehicular (km/h)', value: speeds.length ? (speeds.reduce((s, v) => s + v, 0) / speeds.length).toFixed(1) : '—' },
-          { label: 'Sentido A (+1)', value: session.events.filter((e) => e.direction === 1).length },
-          { label: 'Sentido B (-1)', value: session.events.filter((e) => e.direction === -1).length },
-        )
-        if (settings.pixelsPerMeter > 0 && Number.isFinite(settings.pixelsPerMeter)) {
-          stats.push({ label: 'vehículos con velocidad estimada', value: speeds.length })
-        }
+        const traffic = summarizeTraffic(session.events, settings.pixelsPerMeter)
+        stats.push(...traffic.stats)
+        note = traffic.note
         items = [
-          ...tally(session.events.map((e) => COCO[e.classId])).map(([label, n]) => `Cruzaron · ${label}: ${n}`),
+          ...traffic.items,
           ...items.map((i) => `En pantalla · ${i}`),
         ]
       }
@@ -231,7 +262,7 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       for (const { box, label, color } of annotations) {
         drawCanvasLabel(ctx, label, { x: box.x, y: box.y - labelHeight }, color, labels)
       }
-      return { stats, items }
+      return { stats, items, note }
     }
   } else if (task.type === 'prompt') {
     const segment = await loadClipSeg()

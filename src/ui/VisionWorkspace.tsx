@@ -6,9 +6,8 @@ import { formatMeasuredArea, formatMeasuredDistance, isValidCapacity, isValidRef
 import { correctExemplarMatch, manualMarkRadius, NO_CORRECTIONS, summarizeExemplarCount, type ExemplarCorrections } from '../lib/exemplarCorrections'
 import { clampPoint, distance, isSelfIntersecting, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
-import { COCO } from '../lib/labels'
 import type { Sample, VisionSample, VisionTask } from '../tools/catalog'
-import { createSession, depthAt, drawCanvasLabel, drawCountingLine, drawExemplarMarks, type Marks, type Result, type Session, type Settings } from './analyzers'
+import { createSession, depthAt, drawCanvasLabel, drawCountingLine, drawExemplarMarks, trafficCsv, type Marks, type Result, type Session, type Settings } from './analyzers'
 import { Button, Card, CopyButton, download, errorText, Field, fileButtonClass, fileLabelFocus, inputClass, ProgressBar, Stat, Steps } from './common'
 import { PHOTO_SAMPLES, sampleUrl, visionExamples, type PhotoSample, type VisionExample } from './samples'
 
@@ -736,10 +735,9 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
     const runStatus = progress.state === 'complete' ? 'completo' : 'parcial'
     const runScale = validDuration(progress.pixelsPerMeter) ? String(progress.pixelsPerMeter) : ''
     const events = sessionRef.current?.events.slice(0, reportedEventsRef.current) ?? []
-    const rows = events.map((e) => `${e.time.toFixed(2)},${COCO[e.classId]},${e.direction > 0 ? '+1' : '-1'},${e.speedKmh?.toFixed(1) ?? ''},${runScale},${runStatus}`)
     download(
       `conteo-${runStatus}-${runScale ? `${runScale}px-m` : 'sin-escala'}.csv`,
-      ['tiempo_s,clase,sentido,velocidad_kmh,px_per_m,estado', ...rows].join('\n'),
+      trafficCsv(events, runScale, runStatus),
       'text/csv',
     )
   }
@@ -915,6 +913,7 @@ export function VisionWorkspace({ toolId, task, sample }: { toolId: string; task
                 </div>
               </>
             )}
+            {result.note && <p className="mt-2 text-xs text-muted">{result.note}</p>}
             {countLine && progress && (
               <p className="mt-2 text-xs text-muted">
                 {validDuration(progress.pixelsPerMeter) ? `Estimación con escala de ${progress.pixelsPerMeter} px/m.` : 'Sin calibrar: solo conteo.'}
