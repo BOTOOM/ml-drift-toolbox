@@ -17,6 +17,19 @@ describe('intent search', () => {
     ['en qué contenedor va esta basura', 'residuos'],
     ['quitar el fondo', 'croma'],
     ['contar tornillos', 'piezas'],
+    ['cuánto pesa mi paquete para el envío', 'peso-volumetrico'],
+    ['organizar el riego de la finca', 'riego'],
+    ['calificar un trabajo de mis alumnos', 'rubrica'],
+    ['ordenar las entregas del camión', 'despachos'],
+    ['cuántas plantas hay en la bandeja', 'semillero'],
+    ['hacer un examen con huecos', 'completar'],
+    ['cuánto tardan en leer esta página', 'tiempo-lectura'],
+    ['planear una sesión de fotos', 'lista-tomas'],
+    ['dónde hay flores en mi cultivo', 'floracion'],
+    ['cuántos camiones entraron', 'flota'],
+    ['componer mejor mi foto', 'tercios'],
+    ['saber si la foto está quemada', 'exposicion'],
+    ['contar vacas', 'ganado'],
   ])('%s', (query, id) => {
     expect(ids(query)).toContain(id)
   })
