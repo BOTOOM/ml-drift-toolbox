@@ -74,7 +74,7 @@ function TelemetryBar() {
   const autoLabel = t.webGpu === 'available' ? 'Auto (WebGPU)' : t.webGpu === 'checking' ? 'Auto' : 'Auto (WASM)'
   const webGpuUnavailable = t.webGpu === 'not-supported' || t.webGpu === 'no-adapter'
   return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2 font-mono text-xs sm:w-auto">
+    <div className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 font-mono text-xs ${t.progress ? 'w-full sm:w-auto' : ''}`}>
       {t.progress ? (
         <div className="w-60 min-w-0 max-w-full" role="status">
           <div className="truncate">
@@ -127,7 +127,7 @@ function ToolRow({ tool, onOpen }: { tool: Tool; onOpen: (event: MouseEvent<HTML
   return (
     <a href={`#/t/${tool.id}`} onClick={onOpen} className="group flex min-w-0 flex-col border-r border-b border-line bg-panel p-4 transition-colors hover:bg-ink hover:text-panel">
       <div className="flex items-start justify-between gap-3">
-        <h4 className="text-base leading-snug font-semibold">{tool.title}</h4>
+        <h3 className="text-base leading-snug font-semibold">{tool.title}</h3>
         <ArrowRight size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted transition-transform group-hover:translate-x-1 group-hover:text-signal" />
       </div>
       <p className="mt-1 flex-1 text-sm text-muted group-hover:text-panel/80">{tool.description}</p>
@@ -312,20 +312,21 @@ export function App() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-7xl p-4 lg:p-8">
+        <div className="mx-auto max-w-7xl px-4 pt-2 pb-4 sm:pt-4 lg:px-8 lg:pt-4 lg:pb-8">
           {tool ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <a href="#" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={14} aria-hidden="true" /> Volver al catálogo</a>
+                <a href="#" className="inline-flex min-h-11 min-w-11 items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={14} aria-hidden="true" /> <span className="max-sm:sr-only">Volver al catálogo</span></a>
                 {tool.kind !== 'chat' && <TelemetryBar />}
               </div>
-              <div className="mt-2 mb-5 border-b border-ink pb-4">
-                <p className="label"><span className="text-signal-ink">{areaNumber(tool.area)}</span> {toolArea!.name}</p>
-                <h1 className="mt-1 text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">{tool.title}</h1>
-                <p className="mt-1.5 max-w-2xl text-muted">{tool.description}</p>
+              <div className="mb-3 border-b border-ink pb-2 sm:mb-4 sm:pb-3">
+                <p className="label max-sm:hidden"><span className="text-signal-ink">{areaNumber(tool.area)}</span> {toolArea!.name}</p>
+                <h1 className="text-xl leading-tight font-semibold tracking-tight sm:mt-1 sm:text-3xl">{tool.title}</h1>
+                <p className="mt-1 max-w-2xl text-muted max-sm:hidden">{tool.description}</p>
               </div>
               {tool.kind !== 'chat' && <FallbackNotice />}
               <ToolView key={tool.id} tool={tool} />
+              <p className="mt-4 text-sm text-muted sm:hidden">{tool.description}</p>
               {siblings.length > 0 && (
                 <nav aria-label="Más herramientas de esta área" className="mt-12 border-t border-ink pt-3">
                   <h2 className="label mb-2">Más en {toolArea!.name}</h2>
@@ -337,31 +338,12 @@ export function App() {
             </>
           ) : (
             <>
-              {area === 'all' && !hasQuery && (
-                <div className="mb-10">
-                  <h1 className="max-w-3xl text-4xl leading-[1.05] font-semibold tracking-tight sm:text-5xl">Un banco de trabajo de IA que se queda en tu equipo.</h1>
-                  <p className="mt-4 max-w-2xl text-muted">{TOOLS.length} herramientas en {AREAS.length} áreas para fotos, video, audio y texto. Tus archivos no se envían a ningún servidor; algunos modelos se descargan la primera vez.</p>
-                  <ol className="mt-6 grid gap-px border-y border-ink bg-line sm:grid-cols-3">
-                    {['Elige una herramienta o busca lo que necesitas', 'Prueba con el ejemplo o carga tu archivo', 'Lee el resultado, cópialo o descárgalo'].map((step, i) => (
-                      <li key={step} className="flex gap-3 bg-paper py-3 pr-4 sm:px-3">
-                        <span className="font-mono text-sm text-signal-ink">{i + 1}</span>
-                        <span className="text-sm">{step}</span>
-                      </li>
-                    ))}
-                  </ol>
-                  <h2 className="label mt-8 mb-3">Empieza con un ejemplo</h2>
-                  <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-                    {FEATURED.map(({ id, hint }) => {
-                      const featured = TOOLS.find((t) => t.id === id)
-                      return featured?.kind === 'vision' ? <Featured key={id} tool={featured} hint={hint} onOpen={markTool} /> : null
-                    })}
-                  </div>
-                </div>
-              )}
-              <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <h2 ref={results} className="text-2xl font-semibold tracking-tight">{area === 'all' ? 'Catálogo' : activeArea.name}</h2>
-                  <p aria-live="polite" aria-atomic="true" className="label mt-1">{visible.length} {visible.length === 1 ? 'herramienta' : 'herramientas'}</p>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <h1 ref={results} className="text-2xl font-semibold tracking-tight">{area === 'all' ? 'Catálogo' : activeArea.name}</h1>
+                  <p aria-live="polite" aria-atomic="true" className="label">
+                    {visible.length} {visible.length === 1 ? 'herramienta' : 'herramientas'}{area === 'all' && !hasQuery && kind === 'all' && ` en ${AREAS.length} áreas`}
+                  </p>
                 </div>
                 <div role="group" aria-label="Tipo de entrada" className="flex flex-wrap gap-1">
                   {(['all', 'vision', 'audio', 'chat'] as const).map((k) => (
@@ -377,11 +359,22 @@ export function App() {
                   {area !== 'all' && <Button onClick={() => select('all')}>Quitar filtro de área</Button>}
                 </div>
               )}
+              {area === 'all' && !hasQuery && kind === 'all' && (
+                <div className="mb-8">
+                  <h2 className="label mb-2">Empieza con un ejemplo</h2>
+                  <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                    {FEATURED.map(({ id, hint }) => {
+                      const featured = TOOLS.find((t) => t.id === id)
+                      return featured?.kind === 'vision' ? <Featured key={id} tool={featured} hint={hint} onOpen={markTool} /> : null
+                    })}
+                  </div>
+                </div>
+              )}
               {AREAS.filter((a) => visible.some((t) => t.area === a.id)).map((a) => (
                 <section key={a.id} className="mb-10">
-                  <h3 className="flex items-baseline gap-3 border-b border-ink pb-2 text-lg font-semibold">
+                  <h2 className="flex items-baseline gap-3 border-b border-ink pb-2 text-lg font-semibold">
                     <span aria-hidden="true" className="font-mono text-sm text-signal-ink">{areaNumber(a.id)}</span> {a.name}
-                  </h3>
+                  </h2>
                   <div className="grid border-l border-line sm:grid-cols-2 xl:grid-cols-3">
                     {visible.filter((t) => t.area === a.id).map((t) => <ToolRow key={t.id} tool={t} onOpen={markTool} />)}
                   </div>

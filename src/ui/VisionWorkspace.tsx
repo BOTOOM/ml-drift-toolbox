@@ -520,13 +520,12 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-3">
-        <Steps steps={guideFor(task)} />
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void sampleSource(sample).then(open, (e) => setError(errorText(e)))}>
-            <Sparkles size={16} /> Usar ejemplo
+            <Sparkles size={16} className="max-sm:hidden" /> <span><span className="max-sm:sr-only">Usar </span><span className="max-sm:capitalize">ejemplo</span></span>
           </Button>
           <label className={`${fileLabelFocus} ${fileButtonClass}`}>
-            <ImagePlus size={16} /> Subir foto o video
+            <ImagePlus size={16} className="max-sm:hidden" /> <span>Subir<span className="max-sm:sr-only"> foto o video</span></span>
             <input
               type="file"
               accept="image/*,video/*"
@@ -539,10 +538,10 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             />
           </label>
           <Button onClick={startCamera}>
-            <Camera size={16} /> Cámara en vivo
+            <Camera size={16} className="max-sm:hidden" /> <span>Cámara<span className="max-sm:sr-only"> en vivo</span></span>
           </Button>
           {source?.kind === 'camera' && <Button onClick={snapshot} disabled={!ready}>Tomar foto</Button>}
-          {task.type !== 'measure' && <div className="flex w-full gap-2 *:flex-1 sm:ml-auto sm:w-auto sm:*:min-w-40">
+          {task.type !== 'measure' && <div className="flex grow gap-2 *:flex-1 sm:ml-auto sm:grow-0 sm:*:min-w-40">
             {running ? (
               <Button variant="primary" onClick={stopAnalysis}>
                 {source?.kind === 'image' ? <Square size={16} /> : <Pause size={16} />} Detener análisis
@@ -557,7 +556,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
         {stoppedWhileLoading && <p role="status" className="border-l-2 border-ink bg-panel p-3 text-sm">Análisis detenido. La carga del modelo continúa en segundo plano.</p>}
         {error && <p role="alert" className="border-l-2 border-danger bg-panel p-3 text-sm text-danger">{error}</p>}
         <div className="bg-screen">
-        <div className="flex items-center justify-between gap-3 border-b border-white/15 px-3 py-1.5 font-mono text-[11px] tracking-wider text-white/60 uppercase">
+        <div className="flex items-center justify-between gap-3 border-b border-white/15 px-3 py-1.5 font-mono text-[11px] tracking-wider text-white/60 uppercase max-sm:hidden">
           <span>{source?.kind === 'camera' ? 'Cámara en vivo' : source?.kind === 'video' ? 'Video' : 'Imagen'}</span>
           <span className="tabular-nums">{ready ? `${size.width} × ${size.height}` : 'cargando'}</span>
         </div>
@@ -612,6 +611,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             </div>
           </div>
         )}
+        <Steps steps={guideFor(task)} />
       </div>
 
       <div className="space-y-3">

@@ -84,14 +84,17 @@ export const ProgressBar = ({ percent, label }: { percent: number | null; label:
 )
 
 export const Steps = ({ steps }: { steps: string[] }) => (
-  <ol className="flex flex-col gap-x-6 gap-y-1 border-y border-line py-2.5 text-sm sm:flex-row sm:flex-wrap">
-    {steps.map((step, i) => (
-      <li key={step} className="flex items-baseline gap-2">
-        <span className="font-mono text-xs text-signal-ink">{i + 1}</span>
-        {step}
-      </li>
-    ))}
-  </ol>
+  <details className="border-y border-line text-sm">
+    <summary className="label cursor-pointer py-3">Cómo usarlo</summary>
+    <ol className="flex flex-col gap-x-6 gap-y-1 pb-2.5 sm:flex-row sm:flex-wrap">
+      {steps.map((step, i) => (
+        <li key={step} className="flex items-baseline gap-2">
+          <span className="font-mono text-xs text-signal-ink">{i + 1}</span>
+          {step}
+        </li>
+      ))}
+    </ol>
+  </details>
 )
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
