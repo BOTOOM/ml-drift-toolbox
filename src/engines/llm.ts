@@ -84,9 +84,41 @@ export interface Chat {
 /** Removes the reasoning block some models emit before the answer. */
 export const stripThinking = (text: string) => text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trimStart()
 
+export const TARGET_LANGUAGE_LABELS: Record<string, string> = {
+  español: 'Spanish (español)',
+  inglés: 'English',
+  portugués: 'Portuguese (português)',
+  francés: 'French (français)',
+  alemán: 'German (Deutsch)',
+  italiano: 'Italian (italiano)',
+  chino: 'Chinese (中文)',
+  japonés: 'Japanese (日本語)',
+}
+
+export function buildTranslationSystem(baseSystem: string, target: string): string {
+  const label = TARGET_LANGUAGE_LABELS[target] ?? target
+  return [
+    baseSystem.trim(),
+    `Target language: ${label}.`,
+    `Translate EVERY sentence completely into ${label}. Never leave words or phrases in the source language and never mix languages.`,
+    'Preserve numbers, dates, and times literally without adding AM/PM or details not present in the source.',
+    'Output ONLY the translation with no preamble, notes, or quotes.',
+  ].join(' ')
+}
+
+export function buildTranslationPrompt(text: string, target: string): string {
+  const label = TARGET_LANGUAGE_LABELS[target] ?? target
+  return `Translate the following text completely into ${label}. Write ONLY the translation in ${label}:\n\n"""\n${text.trim()}\n"""`
+}
+
+export interface ChatOptions {
+  translator?: boolean
+}
+
 export async function createChat(
   model: { url: string; label: string } | File,
   system: string,
+  options: ChatOptions = {},
 ): Promise<Chat> {
   const isFile = model instanceof File
   const engine = await loadEngine(
@@ -96,7 +128,10 @@ export async function createChat(
   )
   const conversation = await engine.createConversation({
     systemMessage: system,
-    thinkingConfig: { enableThinking: false },
+    thinkingConfig: { enableThinking: false, thinkingTokenBudget: 0 },
+    samplerConfig: options.translator
+      ? { temperature: 0.15, p: 0.85 }
+      : { temperature: 0.3, p: 0.9 },
     sessionConfig: { maxOutputTokens: 1024 },
   })
   let cancelStream: (() => Promise<void>) | undefined

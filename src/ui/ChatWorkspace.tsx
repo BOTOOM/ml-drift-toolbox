@@ -1,6 +1,6 @@
 import { Paperclip, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { createChat, formatLlmError, type Chat } from '../engines/llm'
+import { buildTranslationPrompt, buildTranslationSystem, createChat, formatLlmError, type Chat } from '../engines/llm'
 import { LLMS } from '../engines/models'
 import { subscribe, telemetry } from '../engines/runtime'
 import type { ChatExample } from '../tools/catalog'
@@ -70,7 +70,8 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
       let current = chat.current
       if (!current) {
         setPhase('loading')
-        current = await createChat(custom ?? model, system)
+        const effectiveSystem = translator ? buildTranslationSystem(system, target) : system
+        current = await createChat(custom ?? model, effectiveSystem, { translator })
         if (request.signal.aborted) {
           current.close()
           return
@@ -79,7 +80,7 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
       }
       setPhase('generating')
       try {
-        await current.send(translator ? `Traduce al ${target}:\n${clean}` : clean, answer)
+        await current.send(translator ? buildTranslationPrompt(clean, target) : clean, answer)
       } catch (e) {
         if (!current.spent) throw e
       }
@@ -186,7 +187,41 @@ export function ChatWorkspace({ system, starters, translator }: { system: string
                   : 'Sin adaptador WebGPU activo: el chat local requiere Chrome o Edge con aceleración por hardware. Las herramientas de visión y audio sí funcionan en CPU.'}
               </p>
             )}
-            <p className="text-xs text-slate-500">Los modelos pequeños pueden equivocarse. Verifica cifras, normas y textos legales.</p>
+            {!custom && (
+              <div className={`space-y-2 rounded-xl border p-3 text-xs ${
+                modelId === 'gemma4'
+                  ? 'border-slate-700 bg-slate-800/50 text-slate-300'
+                  : 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+              }`}>
+                <p>
+                  {modelId === 'gemma4'
+                    ? 'Gemma 4 E2B (~2 GB): mejor precisión en traducción y reglas estrictas. Solo se descarga al enviar tu primer mensaje.'
+                    : modelId === 'smollm'
+                      ? 'SmolLM2 135M es solo para pruebas básicas: suele fallar en español, traducciones y formatos estrictos.'
+                      : translator
+                        ? 'Qwen3 0.6B (614 MB) es ligero, pero puede mezclar idiomas (sobre todo al portugués) o añadir detalles. Para traducciones más fieles, puedes elegir Gemma 4 E2B (~2 GB, solo se descarga al traducir).'
+                        : 'Qwen3 0.6B (614 MB) es rápido para consultas simples, pero puede omitir reglas estrictas (tablas, conteos o cláusulas). Para tareas exigentes, puedes elegir Gemma 4 E2B (~2 GB, solo se descarga al enviar).'}
+                </p>
+                {modelId !== 'gemma4' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="cursor-pointer font-medium text-cyan-300 hover:underline disabled:opacity-40"
+                    onClick={() => {
+                      reset()
+                      setError('')
+                      setLastFailed(null)
+                      setModelId('gemma4')
+                    }}
+                  >
+                    Seleccionar Gemma 4 E2B (descarga ~2 GB al usar)
+                  </button>
+                )}
+              </div>
+            )}
+            <p className="text-xs text-slate-400">
+              Todas las respuestas vienen del modelo local sin plantillas ni resultados simulados. Verifica cifras, normas y textos legales.
+            </p>
           </div>
         </Card>
       </div>
