@@ -46,7 +46,7 @@ const sampleSource = async (sample: Sample): Promise<Source> => {
       label: 'Cajas en almacén',
       note: 'Pulsa «Analizar» para contar las 10 cajas o dibuja otro recuadro para cambiar el patrón.',
       url: () => url,
-      preset: { exemplar: [{ x: 40 / 800, y: 30 / 500 }, { x: 202 / 800, y: 159 / 500 }] },
+      preset: { exemplar: [{ x: 35 / 800, y: 25 / 500 }, { x: 205 / 800, y: 165 / 500 }] },
     }
     return { kind: 'image', url, photoSample }
   }
