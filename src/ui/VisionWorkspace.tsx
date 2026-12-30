@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'rea
 import { PROMPT_REQUIRED } from '../engines/clipseg'
 import { nextFrame } from '../engines/runtime'
 import { isValidCapacity, isValidReferenceLength, isValidUnitPrice, isValidUnitsPerSquareMeter, measurementScale, polygonArea } from '../lib/analysis'
+import { canDraw, drawTarget } from '../lib/canvasGesture'
 import { clampPoint, distance, isSelfIntersecting, type Point } from '../lib/geometry'
 import { context, makeCanvas } from '../lib/image'
 import { COCO } from '../lib/labels'
@@ -20,6 +21,8 @@ type RunProgress = {
   userScale: boolean
 }
 
+const EDIT_LABELS = { line: 'Mover línea', zone: 'Editar zona', exemplar: 'Rodear ejemplar' }
+const TAP_TOLERANCE = 10
 const DEFAULT_THRESHOLD: Partial<Record<VisionTask['type'], number>> = { detect: 0.35, pose: 0.4, face: 0.6, exemplar: 0.6, prompt: 0.4 }
 const EMPTY_SIZE = { width: 16, height: 9 }
 const capacityError = 'El aforo máximo debe ser un número entero de al menos 1.'
@@ -72,6 +75,8 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const loadingRun = useRef<AbortController | null>(null)
   const previewRef = useRef(true)
   const dragRef = useRef<Point | null>(null)
+  const tapRef = useRef<(Point & { pointerId: number }) | null>(null)
+  const [touchDrawArmed, setTouchDrawArmed] = useState(false)
   const [points, setPoints] = useState<Point[]>([])
   const [reference, setReference] = useState<Point[]>([])
   const [referenceMeters, setReferenceMeters] = useState(0.24)
@@ -79,6 +84,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   const [unitPrice, setUnitPrice] = useState(1200)
   const [perSquareMeter, setPerSquareMeter] = useState(55)
   const countLine = task.type === 'detect' && !!task.line
+  const target = drawTarget(task)
   settingsRef.current = settings
 
   const stop = useCallback(() => {
@@ -142,6 +148,9 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setVideoDuration(null)
     setVideoTime(0)
     setPlaying(false)
+    setTouchDrawArmed(false)
+    dragRef.current = null
+    tapRef.current = null
     setPoints([])
     setReference([])
     setMode('reference')
@@ -285,6 +294,7 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     setError('')
     setStoppedWhileLoading(false)
     setRunning(true)
+    setTouchDrawArmed(false)
     const runSettings = settingsRef.current
     if (source.kind === 'video' || countLine) {
       setProgress({ state: 'running', time: 0, duration, pixelsPerMeter: runSettings.pixelsPerMeter, userScale })
@@ -393,15 +403,21 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
     return clampPoint({ x: ((e.clientX - r.left) / r.width) * width, y: ((e.clientY - r.top) / r.height) * height }, width, height)
   }
 
-  const needsDrag = task.type === 'exemplar' || (task.type === 'detect' && (task.line || task.zone === 'inside'))
+  const needsDrag = target !== null
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
     if (!readyRef.current || (countLine && runRef.current)) return
-    const p = toImage(e)
     if (needsDrag) {
-      dragRef.current = p
+      if (!e.isPrimary || !canDraw(e.pointerType, touchDrawArmed)) return
+      dragRef.current = toImage(e)
       e.currentTarget.setPointerCapture(e.pointerId)
-    } else if (task.type === 'measure') {
+    } else if (e.pointerType !== 'touch') placeTap(e)
+    else if (e.isPrimary) tapRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
+  }
+
+  function placeTap(e: PointerEvent<HTMLCanvasElement>) {
+    const p = toImage(e)
+    if (task.type === 'measure') {
       if (mode === 'reference') setReference((r) => (r.length >= 2 ? [p] : [...r, p]))
       else setPoints((all) => (mode === 'distance' && all.length >= 2 ? [p] : [...all, p]))
     } else if (task.type === 'depth' && sessionRef.current?.depth) {
@@ -417,8 +433,16 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
   }
 
   function onPointerUp(e: PointerEvent<HTMLCanvasElement>) {
+    const tap = tapRef.current
+    if (tap?.pointerId === e.pointerId) {
+      tapRef.current = null
+      if (readyRef.current && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_TOLERANCE) placeTap(e)
+      return
+    }
+    if (!e.isPrimary) return
     const start = dragRef.current
     dragRef.current = null
+    if (start) setTouchDrawArmed(false)
     if (!start || !readyRef.current || (countLine && runRef.current)) return
     const end = toImage(e)
     if (distance(start, end) < 8) return
@@ -572,13 +596,25 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
             ref={canvasRef}
             onPointerDown={onPointerDown}
             onPointerUp={onPointerUp}
-            onPointerCancel={() => { dragRef.current = null }}
-            className="relative max-h-[68vh] w-full touch-none object-contain"
+            onPointerCancel={() => {
+              if (dragRef.current) setTouchDrawArmed(false)
+              dragRef.current = null
+              tapRef.current = null
+            }}
+            className={`relative max-h-[68vh] w-full object-contain ${touchDrawArmed ? 'touch-none' : 'touch-pan-y'}`}
             style={{ aspectRatio: `${size.width}/${size.height}`, maxWidth: `calc(68vh * ${size.width / size.height})`, cursor: (needsDrag && !(countLine && running)) || task.type === 'measure' || task.type === 'depth' ? 'crosshair' : 'default' }}
           />
           {status && <div role="status" className="absolute bottom-0 left-0 bg-signal px-3 py-1.5 font-mono text-xs text-ink">{status}</div>}
         </div>
         </div>
+        {target && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant={touchDrawArmed ? 'active' : 'ghost'} disabled={!ready || (running && countLine)} onClick={() => setTouchDrawArmed(!touchDrawArmed)}>
+              {touchDrawArmed ? 'Cancelar' : EDIT_LABELS[target]}
+            </Button>
+            {touchDrawArmed && <p role="status" className="text-sm text-muted">Arrastra sobre la imagen. Al soltar podrás volver a desplazarte.</p>}
+          </div>
+        )}
         {source?.kind === 'video' && (
           <div className="flex flex-wrap items-center gap-3 border border-line bg-panel p-2">
             <Button onClick={togglePlayback} disabled={!canPlay}>
@@ -760,10 +796,10 @@ export function VisionWorkspace({ task, sample }: { task: VisionTask; sample: Sa
                     {userScale ? 'Escala ingresada por el usuario.' : 'Escala de referencia sin calibrar.'}{' '}
                     La velocidad es aproximada: usa una cámara fija y calibra la escala sobre el plano de la vía. Deja la escala vacía para solo contar.
                   </p>
-                  <p className="text-xs text-muted">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo. El signo indica el lado hacia el que cruza el objeto.</p>
+                  <p className="text-xs text-muted">Antes de analizar, arrastra sobre la imagen para dibujar la línea de conteo (en pantalla táctil, pulsa antes «Mover línea»). El signo indica el lado hacia el que cruza el objeto.</p>
                 </>
               )}
-              {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-muted">Arrastra sobre la imagen para dibujar la zona.</p>}
+              {task.type === 'detect' && task.zone === 'inside' && <p className="text-xs text-muted">Arrastra sobre la imagen para dibujar la zona. En pantalla táctil, pulsa antes «Editar zona».</p>}
               {hasBackgroundColor && (
                 <Field label="Color de fondo">
                   <input type="color" value={settings.color} onChange={(e) => setSettings({ ...settings, color: e.target.value })} />
