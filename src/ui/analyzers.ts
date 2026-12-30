@@ -39,7 +39,7 @@ export interface FrameInfo {
 
 export type Analyzer = (frame: Frame, output: CanvasRenderingContext2D, info: FrameInfo) => Promise<Result>
 
-const PALETTE = ['#22d3ee', '#a3e635', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185', '#34d399']
+const PALETTE = ['#ff5a1f', '#a3e635', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185', '#34d399']
 
 export function drawCanvasLabel(ctx: CanvasRenderingContext2D, label: string, preferred: Point, color: string, occupied?: Box[]) {
   const unit = Math.min(Math.max(1, ctx.canvas.width / 640), ctx.canvas.height / 16)
@@ -194,7 +194,7 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
       const regions = findRegions(prob, CLIPSEG_SIZE, CLIPSEG_SIZE, settings.threshold, 80)
       const sx = frame.width / CLIPSEG_SIZE
       const sy = frame.height / CLIPSEG_SIZE
-      regions.forEach((r) => drawBox(ctx, { x: r.x * sx, y: r.y * sy, w: r.w * sx, h: r.h * sy }, `${(r.score * 100).toFixed(0)}%`, '#22d3ee'))
+      regions.forEach((r) => drawBox(ctx, { x: r.x * sx, y: r.y * sy, w: r.w * sx, h: r.h * sy }, `${(r.score * 100).toFixed(0)}%`, '#ff5a1f'))
       const area = regions.reduce((s, r) => s + r.area, 0) / (CLIPSEG_SIZE * CLIPSEG_SIZE)
       return {
         stats: [
@@ -343,7 +343,7 @@ export async function createSession(task: VisionTask, video: boolean): Promise<S
     const read = await loadOcr()
     session.analyze = async (frame, ctx, { onStatus }) => {
       const lines = await read(frame, (done, total) => onStatus(`Leyendo línea ${done} de ${total}`))
-      lines.forEach((l) => drawBox(ctx, l.box, '', '#22d3ee'))
+      lines.forEach((l) => drawBox(ctx, l.box, '', '#ff5a1f'))
       const texts = lines.map((l) => l.text)
       const plates = task.post === 'plate' ? findPlates(texts) : []
       const amounts = task.post === 'total' ? extractAmounts(texts) : []
@@ -370,7 +370,7 @@ const BONES = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12], [11, 1
 
 function drawSkeleton(ctx: CanvasRenderingContext2D, k: Keypoint[]) {
   const unit = Math.max(1, ctx.canvas.width / 640)
-  ctx.strokeStyle = '#22d3ee'
+  ctx.strokeStyle = '#ff5a1f'
   ctx.lineWidth = 2.5 * unit
   for (const [a, b] of BONES) {
     if (Math.min(k[a].score, k[b].score) < 0.3) continue

@@ -1,9 +1,57 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/jetbrains-mono';
+
+@theme {
+  --font-sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --color-paper: #efede7;
+  --color-panel: #faf9f5;
+  --color-ink: #171614;
+  --color-muted: #625e55;
+  --color-line: #d3cec2;
+  --color-signal: #ff5a1f;
+  --color-signal-ink: #a83a0c;
+  --color-danger: #b42318;
+  --color-screen: #121211;
+}
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+  accent-color: var(--color-signal);
 }
 
 body {
-  @apply bg-slate-950 text-slate-200 antialiased;
+  @apply bg-paper font-sans text-ink antialiased;
+}
+
+@custom-variant short (@media (max-height: 560px));
+
+@media (pointer: coarse) {
+  button,
+  select,
+  input:not([type='checkbox'], [type='radio'], [type='file']) {
+    min-height: 2.75rem;
+  }
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+}
+
+@utility label {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }

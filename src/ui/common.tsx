@@ -3,20 +3,18 @@ import { useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNo
 import { subscribe, telemetry } from '../engines/runtime'
 
 const styles = {
-  primary: 'bg-cyan-400 text-slate-950 hover:bg-cyan-300 font-semibold',
-  ghost: 'bg-slate-800/70 text-slate-200 hover:bg-slate-700 ring-1 ring-inset ring-slate-700',
-  active: 'bg-cyan-400/15 text-cyan-200 ring-1 ring-inset ring-cyan-400/60',
+  primary: 'border-signal bg-signal text-ink font-semibold hover:bg-[#ff7440]',
+  ghost: 'border-line bg-panel text-ink hover:border-ink',
+  active: 'border-ink bg-ink text-panel',
 }
 
+export const buttonClass = 'inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-sm border px-3.5 py-2 text-sm transition-colors active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40'
+
 export function Button({ variant = 'ghost', className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: keyof typeof styles }) {
-  return (
-    <button
-      type="button"
-      className={`inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${styles[variant]} ${className}`}
-      {...props}
-    />
-  )
+  return <button type="button" className={`${buttonClass} ${styles[variant]} ${className}`} {...props} />
 }
+
+export const fileButtonClass = `${buttonClass} ${styles.ghost}`
 
 export function CopyButton({ text, label = 'Copiar', className = '' }: { text: string; label?: string; className?: string }) {
   const [copied, setCopied] = useState(false)
@@ -31,7 +29,7 @@ export function CopyButton({ text, label = 'Copiar', className = '' }: { text: s
   }
   return (
     <Button className={className} onClick={() => void copy()}>
-      {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+      {copied ? <Check size={14} className="text-signal-ink" /> : <Copy size={14} />}
       {copied ? 'Copiado' : label}
     </Button>
   )
@@ -55,29 +53,49 @@ export function formatProgressText(progress: { label: string; loaded: number; to
 }
 
 export const Card = ({ title, children }: { title?: string; children: ReactNode }) => (
-  <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-    {title && <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">{title}</h3>}
+  <section className="border-t border-ink pt-3 pb-2">
+    {title && <h3 className="label mb-3 break-words">{title}</h3>}
     {children}
   </section>
 )
 
 export const Stat = ({ label, value, alert }: { label: string; value: ReactNode; alert?: boolean }) => (
-  <div className={`rounded-xl p-3 ${alert ? 'bg-rose-500/20 ring-1 ring-rose-400' : 'bg-slate-800/60'}`}>
-    <div className="text-2xl font-bold tabular-nums text-slate-50">{value}</div>
-    <div className="text-xs text-slate-400">{label}</div>
+  <div className={`min-w-0 border p-3 ${alert ? 'border-danger bg-danger text-white' : 'border-line bg-panel'}`}>
+    <div className="font-mono text-3xl leading-none font-medium break-words tabular-nums">{value}</div>
+    <div className={`label mt-2 ${alert ? 'text-white!' : ''}`}>{label}</div>
   </div>
 )
 
 export const Field = ({ label, children }: { label: string; children: ReactNode }) => (
-  <label className="flex items-center justify-between gap-3 text-sm text-slate-300">
+  <label className="flex items-center justify-between gap-3 text-sm">
     <span>{label}</span>
     {children}
   </label>
 )
 
-export const inputClass = 'rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 outline-none focus:border-cyan-400'
+export const inputClass = 'rounded-sm border border-line bg-panel px-2.5 py-1.5 text-sm text-ink placeholder:text-muted focus:border-ink'
 
-export const fileLabelFocus = 'relative focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-cyan-400'
+export const fileLabelFocus = 'relative focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink'
+
+export const ProgressBar = ({ percent, label }: { percent: number | null; label: string }) => (
+  <div role="progressbar" aria-label={label} aria-valuenow={percent === null ? undefined : Math.round(percent)} className="h-1 w-full bg-line">
+    <div className="h-full bg-signal transition-all" style={{ width: `${percent ?? 30}%` }} />
+  </div>
+)
+
+export const Steps = ({ steps }: { steps: string[] }) => (
+  <details className="border-y border-line text-sm">
+    <summary className="label cursor-pointer py-3">Cómo usarlo</summary>
+    <ol className="flex flex-col gap-x-6 gap-y-1 pb-2.5 sm:flex-row sm:flex-wrap">
+      {steps.map((step, i) => (
+        <li key={step} className="flex items-baseline gap-2">
+          <span className="font-mono text-xs text-signal-ink">{i + 1}</span>
+          {step}
+        </li>
+      ))}
+    </ol>
+  </details>
+)
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
